@@ -24,6 +24,8 @@ void PLATFORM_UTILS::setupSignalHandler(SHUTDOWN_CALLBACK_FN onShutdown) {
     G_LINUX_SHUTDOWN_CALLBACK = onShutdown;
     std::signal(SIGINT, linux_signal_handler);
     std::signal(SIGTERM, linux_signal_handler);
+    std::signal(SIGHUP, linux_signal_handler);
+    std::signal(SIGQUIT, linux_signal_handler);
     std::signal(SIGPIPE, SIG_IGN);
 }
 

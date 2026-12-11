@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <net/if.h>
@@ -27,11 +28,20 @@ public:
     bool sendPacket(const uint8_t* packet, uint32_t packetSize) override;
 
 private:
-    void configureInterface() const;
+    static constexpr size_t MAX_SAVED_ROUTES = 4;
+    static constexpr size_t ROUTE_LINE_LEN = 256;
+
+    void backupDefaultRoutes();
+    void configureInterface();
+    void cleanupNetworkState();
     static void runNetCommand(const char* cmd);
+    static void formatPrivilegedCmd(char* outBuf, size_t outCap, const char* rawCmd);
 
     char m_name[IFNAMSIZ]{};
     int m_fd = -1;
+    bool m_networkConfigured = false;
+    char m_savedDefaultRoutes[MAX_SAVED_ROUTES][ROUTE_LINE_LEN]{};
+    size_t m_savedRouteCount = 0;
     std::unique_ptr<uint8_t[]> m_buffer;
     uint32_t m_bufferSize = 0;
 };

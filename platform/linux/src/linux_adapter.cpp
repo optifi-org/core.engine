@@ -17,14 +17,14 @@
 #include <unistd.h>
 
 static constexpr char TUN_DEVICE_PATH[] = "/dev/net/tun";
-static constexpr size_t NET_CMD_BUF_SIZE = 256;
+static constexpr char SAVED_ROUTES_BACKUP_PATH[] = "/tmp/optifi_saved_routes.bak";
+static constexpr size_t NET_CMD_BUF_SIZE = 320;
 static constexpr int TAP_POLL_TIMEOUT_MS = 1;
 static constexpr int DEFAULT_ROUTE_METRIC = 100;
 
 LINUX_ADAPTER::LINUX_ADAPTER(const char* name) {
     if (name) {
-        std::strncpy(m_name, name, sizeof(m_name) - 1);
-        m_name[sizeof(m_name) - 1] = '\0';
+        std::snprintf(m_name, sizeof(m_name), "%s", name);
     }
 }
 
@@ -44,7 +44,7 @@ bool LINUX_ADAPTER::initialize() {
     std::memset(&ifr, 0, sizeof(ifr));
     // Use IFF_TAP for Ethernet framing
     ifr.ifr_flags = IFF_TAP | IFF_NO_PI;
-    std::strncpy(ifr.ifr_name, m_name, IFNAMSIZ - 1);
+    std::snprintf(ifr.ifr_name, IFNAMSIZ, "%s", m_name);
 
     if (ioctl(m_fd, TUNSETIFF, static_cast<void*>(&ifr)) < 0) {
         OPTIFI_LOG_ERR(OPTIFI_TAG_ADAPTER, "ioctl(TUNSETIFF) failed for %s", m_name);
@@ -58,6 +58,7 @@ bool LINUX_ADAPTER::initialize() {
                     m_name,
                     OPTIFI_ADAPTER_MTU,
                     OPTIFI_STATIC_IP);
+    backupDefaultRoutes();
     configureInterface();
     OPTIFI_LOG_INFO(OPTIFI_TAG_ADAPTER, "Ethernet Bridge (TAP) Mode Ready.");
     return true;
@@ -73,6 +74,10 @@ bool LINUX_ADAPTER::startSession(uint32_t bufferSize) {
 }
 
 void LINUX_ADAPTER::shutdown() {
+    if (m_networkConfigured) {
+        cleanupNetworkState();
+        m_networkConfigured = false;
+    }
     if (m_fd >= 0) {
         OPTIFI_LOG_INFO(OPTIFI_TAG_ADAPTER, "Closing TUN device.");
         close(m_fd);
@@ -107,52 +112,167 @@ bool LINUX_ADAPTER::sendPacket(const uint8_t* packet, uint32_t packetSize) {
     return write(m_fd, packet, packetSize) == static_cast<ssize_t>(packetSize);
 }
 
-void LINUX_ADAPTER::configureInterface() const {
-    char cmdBuf[NET_CMD_BUF_SIZE];
+void LINUX_ADAPTER::formatPrivilegedCmd(char* outBuf, size_t outCap, const char* rawCmd) {
+    if (!outBuf || outCap == 0 || !rawCmd) {
+        return;
+    }
+    if (geteuid() == 0) {
+        std::snprintf(outBuf, outCap, "%s", rawCmd);
+    } else {
+        std::snprintf(outBuf, outCap, "sudo -n %s", rawCmd);
+    }
+}
 
-    // 1. Clean and bring interface UP
-    std::snprintf(cmdBuf, sizeof(cmdBuf), "sudo ip addr flush dev %s", m_name);
-    runNetCommand(cmdBuf);
+void LINUX_ADAPTER::backupDefaultRoutes() {
+    m_savedRouteCount = 0;
+    FILE* pipe = popen("ip -4 route show default 2>/dev/null", "r");
+    if (!pipe) {
+        return;
+    }
 
-    std::snprintf(cmdBuf, sizeof(cmdBuf), "sudo ip link set %s up", m_name);
-    runNetCommand(cmdBuf);
+    FILE* backupFile = std::fopen(SAVED_ROUTES_BACKUP_PATH, "w");
+    char line[ROUTE_LINE_LEN];
+    while (std::fgets(line, sizeof(line), pipe) != nullptr) {
+        const size_t len = std::strlen(line);
+        if (len > 0 && line[len - 1] == '\n') {
+            line[len - 1] = '\0';
+        }
+        // Ignore any stale routes belonging to our own virtual interface
+        char devNeedle[IFNAMSIZ + 8];
+        std::snprintf(devNeedle, sizeof(devNeedle), "dev %s", m_name);
+        if (line[0] == '\0' || std::strstr(line, devNeedle) != nullptr) {
+            continue;
+        }
+        if (m_savedRouteCount < MAX_SAVED_ROUTES) {
+            std::snprintf(m_savedDefaultRoutes[m_savedRouteCount], ROUTE_LINE_LEN, "%s", line);
+            m_savedRouteCount++;
+        }
+        if (backupFile) {
+            std::fprintf(backupFile, "%s\n", line);
+        }
+    }
+    if (backupFile) {
+        std::fclose(backupFile);
+    }
+    pclose(pipe);
+    OPTIFI_LOG_INFO(OPTIFI_TAG_ADAPTER, "Backed up %zu existing default route(s).", m_savedRouteCount);
+}
 
-    // 2. Set MTU and MAC
-    std::snprintf(cmdBuf, sizeof(cmdBuf), "sudo ip link set dev %s mtu %d", m_name, OPTIFI_ADAPTER_MTU);
-    runNetCommand(cmdBuf);
+void LINUX_ADAPTER::configureInterface() {
+    char rawCmd[NET_CMD_BUF_SIZE];
+    char privCmd[NET_CMD_BUF_SIZE];
 
-    std::snprintf(cmdBuf, sizeof(cmdBuf), "sudo ip link set dev %s address %s", m_name, OPTIFI_HOST_MAC_STR);
-    runNetCommand(cmdBuf);
+    // 1. Remove any stale OptiFi routes from an abrupt previous exit
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip route del %s dev %s 2>/dev/null || true", OPTIFI_DIAG_ROUTE_IP, m_name);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
 
-    // 3. Set IP address with proper broadcast
-    std::snprintf(cmdBuf,
-                  sizeof(cmdBuf),
-                  "sudo ip addr add %s/%d brd + dev %s",
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip route del default dev %s 2>/dev/null || true", m_name);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
+
+    // 2. Clean and bring interface UP
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip addr flush dev %s", m_name);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
+
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip link set %s up", m_name);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
+
+    // 3. Set MTU and MAC
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip link set dev %s mtu %d", m_name, OPTIFI_ADAPTER_MTU);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
+
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip link set dev %s address %s", m_name, OPTIFI_HOST_MAC_STR);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
+
+    // 4. Set IP address with proper broadcast
+    std::snprintf(rawCmd,
+                  sizeof(rawCmd),
+                  "ip addr add %s/%d brd + dev %s",
                   OPTIFI_STATIC_IP,
                   OPTIFI_PREFIX_LEN,
                   m_name);
-    runNetCommand(cmdBuf);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
 
-    // 4. Disable checksum offloading
-    std::snprintf(cmdBuf, sizeof(cmdBuf), "sudo ethtool -K %s tx off 2>/dev/null", m_name);
-    runNetCommand(cmdBuf);
+    // 5. Disable checksum offloading
+    std::snprintf(rawCmd, sizeof(rawCmd), "ethtool -K %s tx off 2>/dev/null || true", m_name);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
 
-    // 5. Route traffic through the ESP32 gateway
-    std::snprintf(cmdBuf,
-                  sizeof(cmdBuf),
-                  "sudo ip route replace default via %s dev %s metric %d onlink",
+    // 6. Add (do NOT replace!) lower-metric default route so NetworkManager wlan0/eth0 default route stays intact
+    std::snprintf(rawCmd,
+                  sizeof(rawCmd),
+                  "ip route add default via %s dev %s metric %d onlink",
                   OPTIFI_GATEWAY_IP,
                   m_name,
                   DEFAULT_ROUTE_METRIC);
-    runNetCommand(cmdBuf);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
 
-    std::snprintf(cmdBuf,
-                  sizeof(cmdBuf),
-                  "sudo ip route replace %s via %s dev %s onlink",
+    std::snprintf(rawCmd,
+                  sizeof(rawCmd),
+                  "ip route replace %s via %s dev %s onlink",
                   OPTIFI_DIAG_ROUTE_IP,
                   OPTIFI_GATEWAY_IP,
                   m_name);
-    runNetCommand(cmdBuf);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
+
+    m_networkConfigured = true;
+}
+
+void LINUX_ADAPTER::cleanupNetworkState() {
+    OPTIFI_LOG_INFO(OPTIFI_TAG_ADAPTER, "Cleaning up routes and virtual interface %s...", m_name);
+    char rawCmd[NET_CMD_BUF_SIZE];
+    char privCmd[NET_CMD_BUF_SIZE];
+
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip route del %s dev %s 2>/dev/null || true", OPTIFI_DIAG_ROUTE_IP, m_name);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
+
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip route del default dev %s 2>/dev/null || true", m_name);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
+
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip addr flush dev %s 2>/dev/null || true", m_name);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
+
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip link set dev %s down 2>/dev/null || true", m_name);
+    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+    runNetCommand(privCmd);
+
+    // Ensure at least one non-OptiFi default route remains active; restore backed-up routes if missing
+    bool hasDefaultRoute = false;
+    FILE* checkPipe = popen("ip -4 route show default 2>/dev/null", "r");
+    if (checkPipe) {
+        char checkBuf[ROUTE_LINE_LEN];
+        char devNeedle[IFNAMSIZ + 8];
+        std::snprintf(devNeedle, sizeof(devNeedle), "dev %s", m_name);
+        while (std::fgets(checkBuf, sizeof(checkBuf), checkPipe) != nullptr) {
+            if (checkBuf[0] != '\0' && std::strstr(checkBuf, devNeedle) == nullptr) {
+                hasDefaultRoute = true;
+                break;
+            }
+        }
+        pclose(checkPipe);
+    }
+
+    if (!hasDefaultRoute && m_savedRouteCount > 0) {
+        OPTIFI_LOG_INFO(OPTIFI_TAG_ADAPTER, "Restoring pre-existing host default route(s)...");
+        for (size_t i = 0; i < m_savedRouteCount; i++) {
+            std::snprintf(rawCmd, sizeof(rawCmd), "ip route replace %s 2>/dev/null || true", m_savedDefaultRoutes[i]);
+            formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
+            runNetCommand(privCmd);
+        }
+    }
+
+    std::remove(SAVED_ROUTES_BACKUP_PATH);
 }
 
 void LINUX_ADAPTER::runNetCommand(const char* cmd) {
