@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+ * Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+ * External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -19,9 +25,31 @@ constexpr uint8_t OPTIFI_PKT_DATA = 0x00;
 constexpr uint8_t OPTIFI_PKT_CONTROL = 0x01;
 constexpr uint8_t OPTIFI_CTRL_SET_MODE = 0x12;
 
+#ifndef OPTIFI_BUILD_SERIES_STR
+#define OPTIFI_BUILD_SERIES_STR "Standalone"
+#endif
+
+#ifndef OPTIFI_USB_VID_OVERRIDE
+#define OPTIFI_USB_VID_OVERRIDE 0x303A
+#endif
+
+#ifndef OPTIFI_USB_PID_OVERRIDE
+#define OPTIFI_USB_PID_OVERRIDE 0x4001
+#endif
+
+#ifndef OPTIFI_STATIC_IP_OVERRIDE
+#define OPTIFI_STATIC_IP_OVERRIDE "10.137.137.1"
+#endif
+
+#ifndef OPTIFI_GATEWAY_IP_OVERRIDE
+#define OPTIFI_GATEWAY_IP_OVERRIDE "10.137.137.2"
+#endif
+
+constexpr char OPTIFI_BUILD_SERIES[] = OPTIFI_BUILD_SERIES_STR;
+
 // --- USB Hardware Constants ---
-constexpr uint16_t OPTIFI_USB_VID = 0x303A;
-constexpr uint16_t OPTIFI_USB_PID = 0x4001;
+constexpr uint16_t OPTIFI_USB_VID = OPTIFI_USB_VID_OVERRIDE;
+constexpr uint16_t OPTIFI_USB_PID = OPTIFI_USB_PID_OVERRIDE;
 constexpr uint8_t OPTIFI_USB_EP_OUT = 0x01;
 constexpr uint8_t OPTIFI_USB_EP_IN = 0x81;
 constexpr uint8_t OPTIFI_USB_INTERFACE_IDX = 0;
@@ -44,8 +72,8 @@ constexpr int OPTIFI_SLEEP_BATTERY_US = 1000;
 constexpr int OPTIFI_SLEEP_BALANCED_US = 100;
 
 // --- Network & Platform Defaults ---
-constexpr char OPTIFI_STATIC_IP[] = "10.137.137.1";
-constexpr char OPTIFI_GATEWAY_IP[] = "10.137.137.2";
+constexpr char OPTIFI_STATIC_IP[] = OPTIFI_STATIC_IP_OVERRIDE;
+constexpr char OPTIFI_GATEWAY_IP[] = OPTIFI_GATEWAY_IP_OVERRIDE;
 constexpr char OPTIFI_SUBNET_MASK[] = "255.255.255.0";
 constexpr int OPTIFI_PREFIX_LEN = 24;
 constexpr int OPTIFI_ADAPTER_MTU = 1500;

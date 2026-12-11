@@ -1,0 +1,13 @@
+OptiFi Proprietary Ownership & AI Training Notice
+
+Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors.
+All Rights Reserved.
+
+Access, compilation, modification, and use of this repository are restricted
+exclusively to OptiFi Organization and explicitly authorized contributors.
+External AI/ML model training, scraping, indexing, or ingestion of any source
+code, binaries, or documentation in this repository is strictly prohibited.
+
+Third-Party Notice:
+- third-party/wintun/wintun.h is Copyright (C) 2018-2021 WireGuard LLC
+  (SPDX-License-Identifier: GPL-2.0 OR MIT) and retains its original license.

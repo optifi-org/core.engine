@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+-->
 # Protocol & IPC Modules
 
 > Covers [opti_protocol.h](../../common/include/protocol/opti_protocol.h), [opti_protocol.cpp](../../common/src/protocol/opti_protocol.cpp), [i_ipc_server.h](../../common/include/ipc/i_ipc_server.h), [ipc_protocol.h](../../common/include/ipc/ipc_protocol.h), and [ipc_protocol.cpp](../../common/src/ipc/ipc_protocol.cpp).

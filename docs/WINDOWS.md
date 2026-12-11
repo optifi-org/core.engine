@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+-->
 # Windows Build Guide (Core Engine)
 
 *Note: Windows support for the TAP virtual network interface is highly experimental. It relies on the OpenVPN TAP-Windows6 driver.*

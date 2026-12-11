@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+-->
 # Wire & IPC Protocols
 
 > Defines the byte-level USB framing contract between `core/engine` and `firmware/esp32-s3`, and the line-delimited IPC contract between `core/engine` and `app/react-tauri` / `app/rust`. For open protocol gaps and mismatches, see [pending_improvements.md](../pending_improvements.md).
