@@ -1,0 +1,97 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+// --- Protocol Constants ---
+constexpr uint8_t OPTIFI_MAGIC_B0 = 'O';
+constexpr uint8_t OPTIFI_MAGIC_B1 = 'P';
+constexpr uint8_t OPTIFI_MAGIC_B2 = 'T';
+constexpr uint8_t OPTIFI_MAGIC_B3 = 'I';
+
+constexpr size_t OPTIFI_HEADER_SIZE = 7;
+constexpr size_t OPTIFI_MAX_PAYLOAD_SIZE = 2048;
+constexpr size_t OPTIFI_IO_BUFFER_SIZE = 4096;
+constexpr size_t OPTIFI_MIN_ETH_FRAME_SIZE = 14;
+constexpr size_t OPTIFI_MAC_ADDR_LEN = 6;
+
+constexpr uint8_t OPTIFI_PKT_DATA = 0x00;
+constexpr uint8_t OPTIFI_PKT_CONTROL = 0x01;
+constexpr uint8_t OPTIFI_CTRL_SET_MODE = 0x12;
+
+// --- USB Hardware Constants ---
+constexpr uint16_t OPTIFI_USB_VID = 0x303A;
+constexpr uint16_t OPTIFI_USB_PID = 0x4001;
+constexpr uint8_t OPTIFI_USB_EP_OUT = 0x01;
+constexpr uint8_t OPTIFI_USB_EP_IN = 0x81;
+constexpr uint8_t OPTIFI_USB_INTERFACE_IDX = 0;
+constexpr unsigned int OPTIFI_USB_SEND_TIMEOUT_MS = 10;
+constexpr unsigned int OPTIFI_USB_READ_TIMEOUT_MS = 5;
+
+// --- Engine Loop & Timing Constants ---
+constexpr uint32_t OPTIFI_SESSION_BUFFER_SIZE = 0x100000;
+constexpr int OPTIFI_ADAPTER_READ_BATCH_LIMIT = 20;
+constexpr int OPTIFI_USB_READ_BATCH_LIMIT = 20;
+constexpr int OPTIFI_HW_RECONNECT_INTERVAL_SEC = 5;
+constexpr int OPTIFI_STATS_INTERVAL_SEC = 1;
+constexpr int OPTIFI_WATCHDOG_INTERVAL_SEC = 1;
+constexpr int OPTIFI_DEBUG_LOOP_LOG_LIMIT = 5;
+constexpr uint64_t OPTIFI_DUMMY_CPU_COST_US = 50;
+constexpr uint32_t OPTIFI_DEFAULT_CREDITS = 32;
+
+constexpr int OPTIFI_SLEEP_PERFORMANCE_US = 0;
+constexpr int OPTIFI_SLEEP_BATTERY_US = 1000;
+constexpr int OPTIFI_SLEEP_BALANCED_US = 100;
+
+// --- Network & Platform Defaults ---
+constexpr char OPTIFI_STATIC_IP[] = "10.137.137.1";
+constexpr char OPTIFI_GATEWAY_IP[] = "10.137.137.2";
+constexpr char OPTIFI_SUBNET_MASK[] = "255.255.255.0";
+constexpr int OPTIFI_PREFIX_LEN = 24;
+constexpr int OPTIFI_ADAPTER_MTU = 1500;
+constexpr char OPTIFI_DIAG_ROUTE_IP[] = "8.8.8.8/32";
+constexpr char OPTIFI_DNS_SERVERS[] = "1.1.1.1,8.8.8.8";
+constexpr char OPTIFI_HOST_MAC_STR[] = "02:00:00:13:37:00";
+
+constexpr uint8_t OPTIFI_HOST_MAC[OPTIFI_MAC_ADDR_LEN] = {0x02, 0x00, 0x00, 0x13, 0x37, 0x00};
+constexpr uint8_t OPTIFI_USB_MAC[OPTIFI_MAC_ADDR_LEN] = {0x02, 0x00, 0x00, 0x13, 0x37, 0x01};
+constexpr uint16_t OPTIFI_ETH_TYPE_IPV4 = 0x0800;
+constexpr uint16_t OPTIFI_ETH_TYPE_IPV6 = 0x86DD;
+
+// --- Platform-Specific Config Strings ---
+constexpr char OPTIFI_LINUX_IPC_PATH[] = "/tmp/optifi.sock";
+constexpr char OPTIFI_LINUX_ADAPTER_NAME[] = "optifi0";
+constexpr char OPTIFI_WIN_IPC_PATH[] = "\\\\.\\pipe\\OptiFiCommandPipe";
+constexpr char OPTIFI_WIN_ADAPTER_NAME[] = "OptiFi";
+constexpr wchar_t OPTIFI_WIN_TUNNEL_TYPE[] = L"OptiFi";
+constexpr char OPTIFI_WINTUN_DLL_NAME[] = "wintun.dll";
+
+// --- IPC Protocol Strings ---
+constexpr size_t OPTIFI_IPC_CMD_BUF_SIZE = 128;
+constexpr size_t OPTIFI_IPC_MSG_BUF_SIZE = 256;
+constexpr int OPTIFI_IPC_POLL_TIMEOUT_MS = 500;
+constexpr int OPTIFI_IPC_CLIENT_POLL_MS = 100;
+constexpr int OPTIFI_WIN_PIPE_BUF_SIZE = 1024;
+constexpr int OPTIFI_WIN_PIPE_IDLE_SLEEP_MS = 10;
+
+constexpr char OPTIFI_IPC_CMD_SET_BATTERY[] = "SET_BATTERY";
+constexpr char OPTIFI_IPC_CMD_SET_PERFORMANCE[] = "SET_PERFORMANCE";
+constexpr char OPTIFI_IPC_CMD_SET_BALANCED[] = "SET_BALANCED";
+constexpr char OPTIFI_IPC_CMD_SCAN_WIFI[] = "SCAN_WIFI";
+
+constexpr char OPTIFI_IPC_PREFIX_TELEMETRY[] = "TELEMETRY";
+constexpr char OPTIFI_IPC_PREFIX_MSG[] = "MSG";
+constexpr char OPTIFI_IPC_PREFIX_BRIDGE_STATS[] = "BRIDGE_STATS";
+
+// --- Log Tags ---
+constexpr char OPTIFI_TAG_CORE[] = "CORE";
+constexpr char OPTIFI_TAG_LOOP[] = "LOOP";
+constexpr char OPTIFI_TAG_STATS[] = "CORE STATS";
+constexpr char OPTIFI_TAG_WATCHDOG[] = "WATCHDOG";
+constexpr char OPTIFI_TAG_USB[] = "USB";
+constexpr char OPTIFI_TAG_ADAPTER[] = "ADAPTER";
+constexpr char OPTIFI_TAG_IPC[] = "IPC";
+constexpr char OPTIFI_TAG_PAL[] = "PAL";
+constexpr char OPTIFI_TAG_HW[] = "HW";
+constexpr char OPTIFI_TAG_TAP_TO_USB[] = "TAP >> USB";
+constexpr char OPTIFI_TAG_USB_TO_TAP[] = "USB >> TAP";
