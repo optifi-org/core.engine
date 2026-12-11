@@ -1,0 +1,36 @@
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <thread>
+#include "config/optifi_macros.h"
+#include "ipc/i_ipc_server.h"
+
+class LINUX_IPC_SERVER : public I_IPC_SERVER {
+public:
+    explicit LINUX_IPC_SERVER(const char* path);
+    ~LINUX_IPC_SERVER() override;
+
+    OPTIFI_NON_COPYABLE(LINUX_IPC_SERVER);
+
+    bool startListening() override;
+    void stopListening() override;
+    DRIVER_PRESET getCurrentPreset() const override;
+    bool hasPendingScan() override;
+    void clearPendingScan() override;
+    bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) override;
+    bool broadcastMessage(const char* msg) override;
+
+private:
+    void serverLoop();
+    void handleClient(int clientFd);
+
+    char m_path[108]{};
+    int m_serverFd = -1;
+    std::atomic<int> m_clientFd{-1};
+    std::atomic<bool> m_running{false};
+    std::thread m_thread;
+    std::atomic<DRIVER_PRESET> m_preset{DRIVER_PRESET::BALANCED};
+    std::atomic<bool> m_pendingScan{false};
+};
