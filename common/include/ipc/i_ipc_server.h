@@ -1,0 +1,22 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+enum class DRIVER_PRESET : uint8_t {
+    PERFORMANCE = 0,
+    BATTERY = 1,
+    BALANCED = 2
+};
+
+class I_IPC_SERVER {
+public:
+    virtual ~I_IPC_SERVER() = default;
+    virtual bool startListening() = 0;
+    virtual void stopListening() = 0;
+    virtual DRIVER_PRESET getCurrentPreset() const = 0;
+    virtual bool hasPendingScan() = 0;
+    virtual void clearPendingScan() = 0;
+    virtual bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) = 0;
+    virtual bool broadcastMessage(const char* msg) = 0;
+};
