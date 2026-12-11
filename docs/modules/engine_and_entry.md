@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+-->
 # Engine Orchestration, Platform Utilities & Entrypoint
 
 > Covers [bridge_engine.h](../../common/include/engine/bridge_engine.h), [bridge_engine.cpp](../../common/src/engine/bridge_engine.cpp), [platform_utils.h](../../common/include/platform/platform_utils.h), [platform_factory.h](../../common/include/platform/platform_factory.h), and [main.cpp](../../common/src/main.cpp).

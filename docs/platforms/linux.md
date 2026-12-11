@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+-->
 # Linux Platform Implementation
 
 > Covers [linux_adapter.h](../../platform/linux/include/linux_adapter.h), [linux_adapter.cpp](../../platform/linux/src/linux_adapter.cpp), [linux_ipc_server.h](../../platform/linux/include/linux_ipc_server.h), [linux_ipc_server.cpp](../../platform/linux/src/linux_ipc_server.cpp), [linux_platform_utils.cpp](../../platform/linux/src/linux_platform_utils.cpp), and [linux_factory.cpp](../../platform/linux/src/linux_factory.cpp).

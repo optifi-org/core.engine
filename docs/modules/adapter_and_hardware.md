@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+-->
 # Adapter, Hardware, Network & Telemetry Modules
 
 > Covers [i_adapter.h](../../common/include/adapter/i_adapter.h), [i_hardware.h](../../common/include/hardware/i_hardware.h), [usb_hardware.h](../../common/include/hardware/usb_hardware.h), [mock_hardware.h](../../common/include/hardware/mock_hardware.h), [packet_processor.h](../../common/include/network/packet_processor.h), and [profiler.h](../../common/include/telemetry/profiler.h).

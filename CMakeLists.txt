@@ -1,3 +1,7 @@
+# Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+# Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+# External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+
 cmake_minimum_required(VERSION 3.10)
 project(optifi-core-engine)
 
@@ -72,6 +76,23 @@ else()
             set(LIBUSB_INC ${LIBUSB_INCLUDE_DIR})
         endif()
     endif()
+endif()
+
+# --- Optional Build-Time Overrides (injected by infra/forge) ---
+if(OPTIFI_BUILD_SERIES)
+    add_compile_definitions(OPTIFI_BUILD_SERIES_STR="${OPTIFI_BUILD_SERIES}")
+endif()
+if(OPTIFI_STATIC_IP_OVERRIDE)
+    add_compile_definitions(OPTIFI_STATIC_IP_OVERRIDE="${OPTIFI_STATIC_IP_OVERRIDE}")
+endif()
+if(OPTIFI_GATEWAY_IP_OVERRIDE)
+    add_compile_definitions(OPTIFI_GATEWAY_IP_OVERRIDE="${OPTIFI_GATEWAY_IP_OVERRIDE}")
+endif()
+if(OPTIFI_USB_VID_OVERRIDE)
+    add_compile_definitions(OPTIFI_USB_VID_OVERRIDE=${OPTIFI_USB_VID_OVERRIDE})
+endif()
+if(OPTIFI_USB_PID_OVERRIDE)
+    add_compile_definitions(OPTIFI_USB_PID_OVERRIDE=${OPTIFI_USB_PID_OVERRIDE})
 endif()
 
 # --- Core Static Library ---

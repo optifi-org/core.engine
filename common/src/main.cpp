@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+ * Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+ * External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+ */
+
 #include "config/engine_constants.h"
 #include "config/optifi_macros.h"
 #include "engine/bridge_engine.h"
@@ -14,7 +20,7 @@ static void handle_shutdown_signal() {
 }
 
 int main() {
-    OPTIFI_LOG_INFO(OPTIFI_TAG_CORE, "--- OptiFi Unified Core Engine [DEBUG MODE] ---");
+    OPTIFI_LOG_INFO(OPTIFI_TAG_CORE, "--- OptiFi Unified Core Engine [%s] ---", OPTIFI_BUILD_SERIES);
 
     const PLATFORM_CONFIG config = PLATFORM_UTILS::getDefaultConfig();
     OPTIFI_LOG_INFO(OPTIFI_TAG_CORE,

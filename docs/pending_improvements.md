@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+-->
 # Core Engine — Pending Improvements & Deferred Fixes
 
 > Centralizes all known technical debt, unimplemented stubs, cross-repo protocol mismatches, and optimization candidates for `core/engine`. Implementation references remain strictly scoped to current behavior.

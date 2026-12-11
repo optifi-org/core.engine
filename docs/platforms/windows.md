@@ -1,3 +1,8 @@
+<!--
+Copyright (c) 2024-2026 OptiFi Organization and Authorized Contributors. All Rights Reserved.
+Proprietary and Confidential. Restricted to OptiFi Organization and authorized contributors only.
+External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
+-->
 # Windows Platform Implementation
 
 > Covers [wintun_api.h](../../platform/windows/include/wintun_api.h), [wintun_api.cpp](../../platform/windows/src/wintun_api.cpp), [ethernet_frame_shim.h](../../platform/windows/include/ethernet_frame_shim.h), [ethernet_frame_shim.cpp](../../platform/windows/src/ethernet_frame_shim.cpp), [windows_adapter.h](../../platform/windows/include/windows_adapter.h), [windows_adapter.cpp](../../platform/windows/src/windows_adapter.cpp), [windows_ipc_server.h](../../platform/windows/include/windows_ipc_server.h), [windows_ipc_server.cpp](../../platform/windows/src/windows_ipc_server.cpp), [windows_platform_utils.cpp](../../platform/windows/src/windows_platform_utils.cpp), and [windows_factory.cpp](../../platform/windows/src/windows_factory.cpp).
