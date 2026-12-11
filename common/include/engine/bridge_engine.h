@@ -7,6 +7,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <ctime>
 #include <memory>
@@ -34,6 +35,16 @@ enum class ENGINE_STAGE : int {
 struct BRIDGE_STATS {
     uint64_t txPackets = 0;
     uint64_t rxPackets = 0;
+    uint64_t txBytes = 0;
+    uint64_t rxBytes = 0;
+    uint64_t arpPackets = 0;
+    uint64_t icmpPackets = 0;
+    uint64_t tcpPackets = 0;
+    uint64_t udpPackets = 0;
+    uint64_t dnsPackets = 0;
+    uint64_t ipv6Packets = 0;
+    uint64_t otherPackets = 0;
+    uint64_t droppedPackets = 0;
 };
 
 class BRIDGE_ENGINE {
@@ -61,6 +72,8 @@ private:
     void publishPeriodicStats(std::time_t now);
     void checkHardwareReconnect(std::time_t now);
     void syncPowerPreset();
+    void syncScanRequest();
+    void recordPacketSummary(const char* direction, const PACKET_SUMMARY& summary, uint32_t bytes);
     bool pumpAdapterToUsb(bool debugLoop);
     bool pumpUsbToAdapter(bool debugLoop);
     int getPollSleepUs(DRIVER_PRESET preset) const;
@@ -88,5 +101,6 @@ private:
     std::time_t m_lastHwRetry = 0;
     std::time_t m_lastLogTime = 0;
     BRIDGE_STATS m_stats{};
+    std::chrono::steady_clock::time_point m_lastPktEventTime{};
     int m_debugLoopCount = 0;
 };

@@ -23,6 +23,8 @@ constexpr size_t OPTIFI_MAC_ADDR_LEN = 6;
 
 constexpr uint8_t OPTIFI_PKT_DATA = 0x00;
 constexpr uint8_t OPTIFI_PKT_CONTROL = 0x01;
+constexpr uint8_t OPTIFI_PKT_STATUS = 0x02;
+constexpr uint8_t OPTIFI_CTRL_SCAN = 0x10;
 constexpr uint8_t OPTIFI_CTRL_SET_MODE = 0x12;
 
 #ifndef OPTIFI_BUILD_SERIES_STR
@@ -84,6 +86,7 @@ constexpr char OPTIFI_HOST_MAC_STR[] = "02:00:00:13:37:00";
 constexpr uint8_t OPTIFI_HOST_MAC[OPTIFI_MAC_ADDR_LEN] = {0x02, 0x00, 0x00, 0x13, 0x37, 0x00};
 constexpr uint8_t OPTIFI_USB_MAC[OPTIFI_MAC_ADDR_LEN] = {0x02, 0x00, 0x00, 0x13, 0x37, 0x01};
 constexpr uint16_t OPTIFI_ETH_TYPE_IPV4 = 0x0800;
+constexpr uint16_t OPTIFI_ETH_TYPE_ARP = 0x0806;
 constexpr uint16_t OPTIFI_ETH_TYPE_IPV6 = 0x86DD;
 
 // --- Platform-Specific Config Strings ---
@@ -110,6 +113,9 @@ constexpr char OPTIFI_IPC_CMD_SCAN_WIFI[] = "SCAN_WIFI";
 constexpr char OPTIFI_IPC_PREFIX_TELEMETRY[] = "TELEMETRY";
 constexpr char OPTIFI_IPC_PREFIX_MSG[] = "MSG";
 constexpr char OPTIFI_IPC_PREFIX_BRIDGE_STATS[] = "BRIDGE_STATS";
+constexpr char OPTIFI_IPC_PREFIX_PKT_STATS[] = "PKT_STATS";
+constexpr char OPTIFI_IPC_PREFIX_PKT_EVENT[] = "PKT_EVENT";
+constexpr char OPTIFI_IPC_PREFIX_HW_STATUS[] = "HW_STATUS";
 
 // --- Log Tags ---
 constexpr char OPTIFI_TAG_CORE[] = "CORE";

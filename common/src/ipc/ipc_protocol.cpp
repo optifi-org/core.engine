@@ -83,3 +83,68 @@ int IPC_CODEC::formatBridgeStats(char* outBuf,
                          static_cast<unsigned long long>(rxPackets),
                          credits);
 }
+
+int IPC_CODEC::formatPacketStats(char* outBuf,
+                                 size_t outCap,
+                                 uint64_t txBytes,
+                                 uint64_t rxBytes,
+                                 uint64_t arpPackets,
+                                 uint64_t icmpPackets,
+                                 uint64_t tcpPackets,
+                                 uint64_t udpPackets,
+                                 uint64_t dnsPackets,
+                                 uint64_t ipv6Packets,
+                                 uint64_t otherPackets,
+                                 uint64_t droppedPackets,
+                                 bool usbConnected) {
+    if (!outBuf || outCap == 0) {
+        return -1;
+    }
+    return std::snprintf(outBuf,
+                         outCap,
+                         "%s|%llu|%llu|%llu|%llu|%llu|%llu|%llu|%llu|%llu|%llu|%d",
+                         OPTIFI_IPC_PREFIX_PKT_STATS,
+                         static_cast<unsigned long long>(txBytes),
+                         static_cast<unsigned long long>(rxBytes),
+                         static_cast<unsigned long long>(arpPackets),
+                         static_cast<unsigned long long>(icmpPackets),
+                         static_cast<unsigned long long>(tcpPackets),
+                         static_cast<unsigned long long>(udpPackets),
+                         static_cast<unsigned long long>(dnsPackets),
+                         static_cast<unsigned long long>(ipv6Packets),
+                         static_cast<unsigned long long>(otherPackets),
+                         static_cast<unsigned long long>(droppedPackets),
+                         usbConnected ? 1 : 0);
+}
+
+int IPC_CODEC::formatPacketEvent(char* outBuf,
+                                 size_t outCap,
+                                 const char* direction,
+                                 const char* proto,
+                                 uint32_t bytes,
+                                 uint16_t srcPort,
+                                 uint16_t dstPort) {
+    if (!outBuf || outCap == 0 || !direction || !proto) {
+        return -1;
+    }
+    return std::snprintf(outBuf,
+                         outCap,
+                         "%s|%s|%s|%u|%u|%u",
+                         OPTIFI_IPC_PREFIX_PKT_EVENT,
+                         direction,
+                         proto,
+                         static_cast<unsigned int>(bytes),
+                         static_cast<unsigned int>(srcPort),
+                         static_cast<unsigned int>(dstPort));
+}
+
+int IPC_CODEC::formatHwStatus(char* outBuf, size_t outCap, bool usbConnected) {
+    if (!outBuf || outCap == 0) {
+        return -1;
+    }
+    return std::snprintf(outBuf,
+                         outCap,
+                         "%s|%d",
+                         OPTIFI_IPC_PREFIX_HW_STATUS,
+                         usbConnected ? 1 : 0);
+}

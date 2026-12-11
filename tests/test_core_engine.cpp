@@ -209,6 +209,12 @@ static void test_ipc_codec() {
 
     assert(IPC_CODEC::formatBridgeStats(buf, sizeof(buf), 10, 20, 32) > 0);
     assert(std::strcmp(buf, "BRIDGE_STATS|10|20|32") == 0);
+
+    assert(IPC_CODEC::formatPacketStats(buf, sizeof(buf), 100, 200, 1, 2, 3, 4, 5, 6, 7, 8, true) > 0);
+    assert(std::strcmp(buf, "PKT_STATS|100|200|1|2|3|4|5|6|7|8|1") == 0);
+
+    assert(IPC_CODEC::formatPacketEvent(buf, sizeof(buf), "TX", "DNS", 74, 53000, 53) > 0);
+    assert(std::strcmp(buf, "PKT_EVENT|TX|DNS|74|53000|53") == 0);
 }
 
 static void test_packet_processor() {
@@ -230,6 +236,23 @@ static void test_packet_processor() {
     assert(reply[20] == 0x00); // Echo reply
     assert(reply[12] == 10 && reply[15] == 2); // Swapped source/dest
     assert(reply[16] == 10 && reply[19] == 1);
+
+    // Ethernet ARP + IPv4 UDP/DNS classification
+    uint8_t arpFrame[42]{};
+    arpFrame[12] = 0x08;
+    arpFrame[13] = 0x06;
+    assert(proc.classifyEthernetFrame(arpFrame, sizeof(arpFrame)).proto == PACKET_PROTO::ARP);
+
+    uint8_t dnsFrame[42]{};
+    dnsFrame[12] = 0x08;
+    dnsFrame[13] = 0x00;
+    dnsFrame[14] = 0x45; // IPv4 IHL=20
+    dnsFrame[23] = 0x11; // UDP
+    dnsFrame[34] = 0xD4; dnsFrame[35] = 0x31; // src port 54321
+    dnsFrame[36] = 0x00; dnsFrame[37] = 53;   // dst port 53 (DNS)
+    const PACKET_SUMMARY dnsSum = proc.classifyEthernetFrame(dnsFrame, sizeof(dnsFrame));
+    assert(dnsSum.proto == PACKET_PROTO::DNS);
+    assert(dnsSum.dstPort == 53);
 }
 
 static void test_bridge_engine_step() {
@@ -260,15 +283,19 @@ static void test_bridge_engine_step() {
         usbPayload, sizeof(usbPayload), hwPtr->pendingUsbChunk, sizeof(hwPtr->pendingUsbChunk)));
     hwPtr->hasPendingUsbChunk = true;
 
-    // Trigger a preset change as well
+    // Trigger a preset change and a WiFi scan request as well
     ipcPtr->preset = DRIVER_PRESET::PERFORMANCE;
+    ipcPtr->pendingScan = true;
 
     engine.stepOnce();
 
-    // 1 control packet + 1 data packet sent to hardware
-    assert(hwPtr->txCount == 2);
+    // 2 control packets (SET_MODE + SCAN_WIFI) + 1 data packet sent to hardware
+    assert(hwPtr->txCount == 3);
+    assert(!ipcPtr->pendingScan);
     assert(engine.getStats().txPackets == 1);
     assert(engine.getStats().rxPackets == 1);
+    assert(engine.getStats().txBytes == 16);
+    assert(engine.getStats().rxBytes == 16);
     assert(adapterPtr->rxCount == 1);
     assert(adapterPtr->lastReceivedFromUsbSize == 16);
     assert(adapterPtr->lastReceivedFromUsb[0] == 0xA5);

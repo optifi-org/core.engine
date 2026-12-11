@@ -39,4 +39,28 @@ public:
                                  uint64_t txPackets,
                                  uint64_t rxPackets,
                                  uint32_t credits);
+
+    static int formatPacketStats(char* outBuf,
+                                 size_t outCap,
+                                 uint64_t txBytes,
+                                 uint64_t rxBytes,
+                                 uint64_t arpPackets,
+                                 uint64_t icmpPackets,
+                                 uint64_t tcpPackets,
+                                 uint64_t udpPackets,
+                                 uint64_t dnsPackets,
+                                 uint64_t ipv6Packets,
+                                 uint64_t otherPackets,
+                                 uint64_t droppedPackets,
+                                 bool usbConnected);
+
+    static int formatPacketEvent(char* outBuf,
+                                 size_t outCap,
+                                 const char* direction,
+                                 const char* proto,
+                                 uint32_t bytes,
+                                 uint16_t srcPort,
+                                 uint16_t dstPort);
+
+    static int formatHwStatus(char* outBuf, size_t outCap, bool usbConnected);
 };
