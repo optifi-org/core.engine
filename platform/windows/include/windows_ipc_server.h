@@ -1,0 +1,39 @@
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <thread>
+#include <windows.h>
+
+#include "config/optifi_macros.h"
+#include "ipc/i_ipc_server.h"
+
+class WINDOWS_IPC_SERVER : public I_IPC_SERVER {
+public:
+    explicit WINDOWS_IPC_SERVER(const char* path);
+    ~WINDOWS_IPC_SERVER() override;
+
+    OPTIFI_NON_COPYABLE(WINDOWS_IPC_SERVER);
+
+    bool startListening() override;
+    void stopListening() override;
+    DRIVER_PRESET getCurrentPreset() const override;
+    bool hasPendingScan() override;
+    void clearPendingScan() override;
+    bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) override;
+    bool broadcastMessage(const char* msg) override;
+
+private:
+    void serverLoop();
+    void handleClient();
+
+    char m_path[256]{};
+    HANDLE m_pipe = INVALID_HANDLE_VALUE;
+    std::atomic<bool> m_running{false};
+    std::thread m_thread;
+    std::mutex m_writeMutex;
+    std::atomic<DRIVER_PRESET> m_preset{DRIVER_PRESET::BALANCED};
+    std::atomic<bool> m_pendingScan{false};
+};

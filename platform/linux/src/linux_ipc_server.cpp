@@ -1,0 +1,152 @@
+#include "linux_ipc_server.h"
+#include "config/engine_constants.h"
+#include "ipc/ipc_protocol.h"
+
+#include <cstring>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+static constexpr int IPC_LISTEN_BACKLOG = 1;
+static constexpr mode_t IPC_SOCKET_MODE = 0666;
+
+LINUX_IPC_SERVER::LINUX_IPC_SERVER(const char* path) {
+    if (path) {
+        std::strncpy(m_path, path, sizeof(m_path) - 1);
+        m_path[sizeof(m_path) - 1] = '\0';
+    }
+}
+
+LINUX_IPC_SERVER::~LINUX_IPC_SERVER() {
+    stopListening();
+}
+
+bool LINUX_IPC_SERVER::startListening() {
+    m_running.store(true);
+    m_thread = std::thread(&LINUX_IPC_SERVER::serverLoop, this);
+    return true;
+}
+
+void LINUX_IPC_SERVER::stopListening() {
+    m_running.store(false);
+    if (m_serverFd >= 0) {
+        OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Stopping server.");
+        shutdown(m_serverFd, SHUT_RDWR);
+        close(m_serverFd);
+        m_serverFd = -1;
+    }
+    if (m_thread.joinable()) {
+        m_thread.join();
+    }
+    if (m_path[0] != '\0') {
+        unlink(m_path);
+    }
+}
+
+DRIVER_PRESET LINUX_IPC_SERVER::getCurrentPreset() const {
+    return m_preset.load();
+}
+
+bool LINUX_IPC_SERVER::hasPendingScan() {
+    return m_pendingScan.load();
+}
+
+void LINUX_IPC_SERVER::clearPendingScan() {
+    m_pendingScan.store(false);
+}
+
+bool LINUX_IPC_SERVER::broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) {
+    const int cli = m_clientFd.load();
+    if (cli < 0) {
+        return false;
+    }
+
+    char outBuf[OPTIFI_IPC_MSG_BUF_SIZE];
+    const int len = IPC_CODEC::formatTelemetry(outBuf, sizeof(outBuf), cpuCostUs, packetSizeBytes);
+    if (len <= 0) {
+        return false;
+    }
+    return send(cli, outBuf, static_cast<size_t>(len), MSG_NOSIGNAL) > 0;
+}
+
+bool LINUX_IPC_SERVER::broadcastMessage(const char* msg) {
+    const int cli = m_clientFd.load();
+    if (cli < 0 || !msg) {
+        return false;
+    }
+
+    char outBuf[OPTIFI_IPC_MSG_BUF_SIZE];
+    const int len = IPC_CODEC::formatMessage(outBuf, sizeof(outBuf), msg);
+    if (len <= 0) {
+        return false;
+    }
+    return write(cli, outBuf, static_cast<size_t>(len)) > 0;
+}
+
+void LINUX_IPC_SERVER::serverLoop() {
+    m_serverFd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (m_serverFd < 0) {
+        OPTIFI_LOG_ERR(OPTIFI_TAG_IPC, "FAILED to create socket %s", m_path);
+        return;
+    }
+
+    unlink(m_path);
+
+    struct sockaddr_un addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    std::strncpy(addr.sun_path, m_path, sizeof(addr.sun_path) - 1);
+
+    if (bind(m_serverFd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
+        OPTIFI_LOG_ERR(OPTIFI_TAG_IPC, "FAILED to bind socket %s", m_path);
+        close(m_serverFd);
+        m_serverFd = -1;
+        return;
+    }
+
+    chmod(m_path, IPC_SOCKET_MODE);
+    listen(m_serverFd, IPC_LISTEN_BACKLOG);
+    OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Listener thread started.");
+
+    while (m_running.load()) {
+        struct pollfd pfd = {m_serverFd, POLLIN, 0};
+        if (poll(&pfd, 1, OPTIFI_IPC_POLL_TIMEOUT_MS) > 0) {
+            const int cli = accept(m_serverFd, nullptr, nullptr);
+            if (cli >= 0) {
+                OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Frontend CONNECTED.");
+                m_clientFd.store(cli);
+                handleClient(cli);
+                OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Frontend DISCONNECTED.");
+                close(cli);
+                m_clientFd.store(-1);
+            }
+        }
+    }
+}
+
+void LINUX_IPC_SERVER::handleClient(int clientFd) {
+    char buf[OPTIFI_IPC_CMD_BUF_SIZE];
+
+    while (m_running.load()) {
+        struct pollfd cpfd = {clientFd, POLLIN, 0};
+        if (poll(&cpfd, 1, OPTIFI_IPC_CLIENT_POLL_MS) > 0) {
+            const ssize_t n = read(clientFd, buf, sizeof(buf) - 1);
+            if (n <= 0) {
+                break;
+            }
+            buf[n] = '\0';
+            OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Command: %s", buf);
+
+            IPC_COMMAND cmd{};
+            if (IPC_CODEC::parseCommand(buf, &cmd)) {
+                if (cmd.type == IPC_COMMAND_TYPE::SET_PRESET) {
+                    m_preset.store(cmd.preset);
+                } else if (cmd.type == IPC_COMMAND_TYPE::SCAN_WIFI) {
+                    m_pendingScan.store(true);
+                }
+            }
+        }
+    }
+}
