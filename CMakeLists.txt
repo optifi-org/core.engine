@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.10)
 project(optifi-core-engine)
 
 set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # --- Robust Platform Detection ---
 if(WIN32 OR MINGW OR MSVC OR CMAKE_SYSTEM_NAME STREQUAL "Windows" OR MSYS)
@@ -12,19 +13,42 @@ else()
     message(STATUS "[CONF] Target Platform: Linux")
 endif()
 
-# --- Source files ---
-set(SOURCES
-    common/src/main.cpp
-    common/src/PacketProcessor.cpp
-    common/src/Profiler.cpp
-    common/src/UsbHardware.cpp
+# --- Common Engine Sources (No main.cpp) ---
+set(COMMON_LIB_SOURCES
+    common/src/engine/bridge_engine.cpp
+    common/src/hardware/mock_hardware.cpp
+    common/src/hardware/usb_hardware.cpp
+    common/src/ipc/ipc_protocol.cpp
+    common/src/network/packet_processor.cpp
+    common/src/protocol/opti_protocol.cpp
+    common/src/telemetry/profiler.cpp
 )
 
+# --- Platform-Specific Sources ---
 if(OPTIFI_WINDOWS)
-    list(APPEND SOURCES platform/windows/src/PlatformWindows.cpp)
+    set(PLATFORM_SOURCES
+        platform/windows/src/ethernet_frame_shim.cpp
+        platform/windows/src/windows_adapter.cpp
+        platform/windows/src/windows_factory.cpp
+        platform/windows/src/windows_ipc_server.cpp
+        platform/windows/src/windows_platform_utils.cpp
+        platform/windows/src/wintun_api.cpp
+    )
+    set(PLATFORM_INCLUDE_DIRS
+        platform/windows/include
+        third-party/wintun
+    )
     add_definitions(-D_WIN32_WINNT=0x0600)
 else()
-    list(APPEND SOURCES platform/linux/src/PlatformLinux.cpp)
+    set(PLATFORM_SOURCES
+        platform/linux/src/linux_adapter.cpp
+        platform/linux/src/linux_factory.cpp
+        platform/linux/src/linux_ipc_server.cpp
+        platform/linux/src/linux_platform_utils.cpp
+    )
+    set(PLATFORM_INCLUDE_DIRS
+        platform/linux/include
+    )
     set(THREADS_PREFER_PTHREAD_FLAG ON)
     find_package(Threads REQUIRED)
 endif()
@@ -33,34 +57,50 @@ endif()
 if(NOT OPTIFI_WINDOWS)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LIBUSB REQUIRED libusb-1.0)
-    include_directories(${LIBUSB_INCLUDE_DIRS})
+    set(LIBUSB_INC ${LIBUSB_INCLUDE_DIRS})
 else()
-    # On Windows/MSYS2, pkg-config might still be available
     find_package(PkgConfig)
     if(PKG_CONFIG_FOUND)
         pkg_check_modules(LIBUSB libusb-1.0)
     endif()
-    
+
     if(LIBUSB_FOUND)
-        include_directories(${LIBUSB_INCLUDE_DIRS})
+        set(LIBUSB_INC ${LIBUSB_INCLUDE_DIRS})
     else()
         find_path(LIBUSB_INCLUDE_DIR NAMES libusb-1.0/libusb.h libusb.h)
         if(LIBUSB_INCLUDE_DIR)
-            include_directories(${LIBUSB_INCLUDE_DIR})
+            set(LIBUSB_INC ${LIBUSB_INCLUDE_DIR})
         endif()
     endif()
 endif()
 
-# --- Include directories ---
-include_directories(common/include)
+# --- Core Static Library ---
+add_library(optifi_core_lib STATIC ${COMMON_LIB_SOURCES} ${PLATFORM_SOURCES})
+target_include_directories(optifi_core_lib
+    PUBLIC
+        common/include
+        ${PLATFORM_INCLUDE_DIRS}
+        ${LIBUSB_INC}
+)
 
-add_executable(optifi-core-engine ${SOURCES})
-
-# --- Linking (Matching Detection) ---
-if(OPTIFI_WINDOWS)
-    # Link Windows-specific libraries
-    # In MSYS2, libusb-1.0 is the standard name
-    target_link_libraries(optifi-core-engine usb-1.0 ws2_32)
+if(MSVC)
+    target_compile_options(optifi_core_lib PRIVATE /W4)
 else()
-    target_link_libraries(optifi-core-engine ${LIBUSB_LIBRARIES} Threads::Threads)
+    target_compile_options(optifi_core_lib PRIVATE -Wall -Wextra)
 endif()
+
+if(OPTIFI_WINDOWS)
+    target_link_libraries(optifi_core_lib PUBLIC usb-1.0 ws2_32)
+else()
+    target_link_libraries(optifi_core_lib PUBLIC ${LIBUSB_LIBRARIES} Threads::Threads)
+endif()
+
+# --- Executable ---
+add_executable(optifi-core-engine common/src/main.cpp)
+target_link_libraries(optifi-core-engine PRIVATE optifi_core_lib)
+
+# --- Unit Tests ---
+enable_testing()
+add_executable(optifi_tests tests/test_core_engine.cpp)
+target_link_libraries(optifi_tests PRIVATE optifi_core_lib)
+add_test(NAME optifi_core_tests COMMAND optifi_tests)
