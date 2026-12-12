@@ -21,6 +21,12 @@ struct ESP_ROM_RESPONSE {
     std::vector<uint8_t> body;
 };
 
+struct SERIAL_PORT_CANDIDATE {
+    std::string port;
+    std::string deviceName;
+    int score = 0;
+};
+
 struct ESP_FLASH_OPTIONS {
     std::string port;
     std::string binPath;
@@ -73,6 +79,9 @@ public:
     static std::vector<uint8_t> buildFlashEndPayload(bool reboot);
 
     // Host serial port discovery & standalone flashing
+    static int scoreSerialDeviceName(const std::string& deviceName);
+    static std::vector<SERIAL_PORT_CANDIDATE> rankSerialCandidates(const std::vector<SERIAL_PORT_CANDIDATE>& raw);
+    static std::vector<SERIAL_PORT_CANDIDATE> detectCandidatePorts();
     static std::string detectDefaultPort();
     static bool flashMergedBinary(const ESP_FLASH_OPTIONS& opts, std::string* outError = nullptr);
 };

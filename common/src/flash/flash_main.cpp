@@ -14,7 +14,7 @@ static void printUsage(const char* argv0) {
     std::printf(
         "OptiFi Standalone ESP32-S3 ROM Flasher (Zero Python / ESP-IDF)\n"
         "Usage: %s --bin <merged.bin> [--port <COMx|/dev/ttyUSB0|auto>] [--baud 460800] [--offset 0x0] [--no-reset]\n"
-        "       %s --detect-port\n",
+        "       %s --detect-port | --list-ports\n",
         argv0,
         argv0);
 }
@@ -22,6 +22,7 @@ static void printUsage(const char* argv0) {
 int main(int argc, char** argv) {
     ESP_FLASH_OPTIONS opts;
     bool detectOnly = false;
+    bool listOnly = false;
 
     for (int i = 1; i < argc; i++) {
         const char* arg = argv[i];
@@ -31,6 +32,10 @@ int main(int argc, char** argv) {
         }
         if (std::strcmp(arg, "--detect-port") == 0) {
             detectOnly = true;
+            continue;
+        }
+        if (std::strcmp(arg, "--list-ports") == 0) {
+            listOnly = true;
             continue;
         }
         if (std::strcmp(arg, "--no-reset") == 0) {
@@ -64,6 +69,18 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "Unknown argument: %s\n", arg);
         printUsage(argv[0]);
         return 2;
+    }
+
+    if (listOnly) {
+        const auto ports = ESP_ROM_FLASHER::detectCandidatePorts();
+        if (ports.empty()) {
+            std::printf("No candidate serial ports found.\n");
+            return 1;
+        }
+        for (const auto& c : ports) {
+            std::printf("%s\t%s\tscore=%d\n", c.port.c_str(), c.deviceName.c_str(), c.score);
+        }
+        return 0;
     }
 
     if (detectOnly) {

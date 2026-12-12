@@ -656,6 +656,20 @@ static void test_esp_rom_flasher_codec() {
     TEST_CHECK(!errResp.ok && errResp.status == 1 && errResp.error == 5);
 }
 
+static void test_esp_rom_flasher_port_ranking() {
+    const std::vector<SERIAL_PORT_CANDIDATE> raw = {
+        {"COM3", "\\Device\\BthModem0", 0},
+        {"COM1", "\\Device\\Serial0", 0},
+        {"COM6", "\\Device\\USBSER000", 0},
+        {"COM4", "\\Device\\Silabser0", 0},
+    };
+    const auto ranked = ESP_ROM_FLASHER::rankSerialCandidates(raw);
+    TEST_CHECK(ranked.size() == 3);
+    TEST_CHECK(ranked[0].port == "COM4");
+    TEST_CHECK(ranked[1].port == "COM6");
+    TEST_CHECK(ranked[2].port == "COM1");
+}
+
 int main() {
     test_opti_protocol();
     test_ipc_codec();
@@ -665,6 +679,7 @@ int main() {
     test_reconnect_resyncs_preset_and_maintains_adapter();
     test_shutdown_bridge_ipc_stops_engine();
     test_esp_rom_flasher_codec();
+    test_esp_rom_flasher_port_ranking();
     std::printf("[TEST] All core unit tests passed.\n");
     return 0;
 }

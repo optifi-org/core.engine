@@ -41,12 +41,60 @@ bool USB_HARDWARE::initialize() {
         }
     }
 
-    libusb_device_handle* opened = libusb_open_device_with_vid_pid(m_ctx, m_vid, m_pid);
+    libusb_device** devList = nullptr;
+    const ssize_t devCount = libusb_get_device_list(m_ctx, &devList);
+    libusb_device_handle* opened = nullptr;
+    bool targetPresent = false;
+    bool sawBootloaderUsbJtag = false;
+    bool sawUartBridge = false;
+    int lastOpenErr = LIBUSB_ERROR_NOT_FOUND;
+
+    if (devCount > 0 && devList) {
+        for (ssize_t i = 0; i < devCount; i++) {
+            libusb_device_descriptor desc{};
+            if (libusb_get_device_descriptor(devList[i], &desc) != LIBUSB_SUCCESS) {
+                continue;
+            }
+            if (desc.idVendor == m_vid && desc.idProduct == m_pid) {
+                targetPresent = true;
+                const int openRes = libusb_open(devList[i], &opened);
+                if (openRes == LIBUSB_SUCCESS && opened) {
+                    break;
+                }
+                lastOpenErr = openRes;
+                opened = nullptr;
+            } else if (desc.idVendor == 0x303AU && desc.idProduct == 0x1001U) {
+                sawBootloaderUsbJtag = true;
+            } else if (desc.idVendor == 0x10C4U && desc.idProduct == 0xEA60U) {
+                sawUartBridge = true;
+            }
+        }
+        libusb_free_device_list(devList, 1);
+    }
+
     if (!opened) {
-        OPTIFI_LOG_ERR(OPTIFI_TAG_USB,
-                       "CRITICAL: Device %04x:%04x NOT FOUND on USB bus. (Check if ESP32 is in Download Mode)",
-                       m_vid,
-                       m_pid);
+        if (targetPresent) {
+            OPTIFI_LOG_ERR(OPTIFI_TAG_USB,
+                           "CRITICAL: Found OptiFi %04x:%04x on USB bus, but open failed: %s (check WinUSB driver binding or permissions).",
+                           m_vid,
+                           m_pid,
+                           libusb_error_name(lastOpenErr));
+        } else if (sawBootloaderUsbJtag) {
+            OPTIFI_LOG_ERR(OPTIFI_TAG_USB,
+                           "CRITICAL: Device %04x:%04x NOT FOUND; detected ESP32-S3 USB-JTAG/Bootloader (303a:1001). Flash OptiFi firmware first.",
+                           m_vid,
+                           m_pid);
+        } else if (sawUartBridge) {
+            OPTIFI_LOG_ERR(OPTIFI_TAG_USB,
+                           "CRITICAL: Device %04x:%04x NOT FOUND; detected CP210x UART only (10c4:ea60). Connect the Native USB (OTG) port as well.",
+                           m_vid,
+                           m_pid);
+        } else {
+            OPTIFI_LOG_ERR(OPTIFI_TAG_USB,
+                           "CRITICAL: Device %04x:%04x NOT FOUND on USB bus. (Check if ESP32 is powered and Native USB cable is connected)",
+                           m_vid,
+                           m_pid);
+        }
         return false;
     }
 

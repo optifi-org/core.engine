@@ -8,6 +8,7 @@
 #include "config/optifi_macros.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -222,12 +223,13 @@ public:
         timeouts.ReadTotalTimeoutMultiplier = 0;
         timeouts.ReadTotalTimeoutConstant = 40;
         timeouts.WriteTotalTimeoutMultiplier = 0;
-        timeouts.WriteTotalTimeoutConstant = 2000;
+        timeouts.WriteTotalTimeoutConstant = 1000;
         SetCommTimeouts(m_handle, &timeouts);
         if (!setBaud(baud, err)) {
             closePort();
             return false;
         }
+        flushInput();
         return true;
 #else
         m_fd = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
@@ -278,12 +280,18 @@ public:
         dcb.fDsrSensitivity = FALSE;
         dcb.fOutX = FALSE;
         dcb.fInX = FALSE;
+        dcb.fErrorChar = FALSE;
+        dcb.fNull = FALSE;
+        dcb.fAbortOnError = FALSE;
+        dcb.fTXContinueOnXoff = TRUE;
         dcb.fRtsControl = RTS_CONTROL_DISABLE;
         dcb.fDtrControl = DTR_CONTROL_DISABLE;
         if (!SetCommState(m_handle, &dcb)) {
             if (err) *err = "SetCommState failed for baud " + std::to_string(baud);
             return false;
         }
+        m_dtrState = false;
+        m_rtsState = false;
         return true;
 #else
         speed_t spd = B115200;
@@ -328,32 +336,60 @@ public:
 
     void flushInput() {
 #ifdef _WIN32
-        PurgeComm(m_handle, PURGE_RXCLEAR | PURGE_RXABORT);
+        DWORD commErr = 0;
+        ClearCommError(m_handle, &commErr, nullptr);
+        PurgeComm(m_handle, PURGE_RXCLEAR | PURGE_TXCLEAR | PURGE_RXABORT | PURGE_TXABORT);
 #else
         tcflush(m_fd, TCIFLUSH);
 #endif
     }
 
-    void setDtrRts(bool dtr, bool rts) {
+    void setDtr(bool dtr) {
 #ifdef _WIN32
+        m_dtrState = dtr;
         EscapeCommFunction(m_handle, dtr ? SETDTR : CLRDTR);
-        EscapeCommFunction(m_handle, rts ? SETRTS : CLRRTS);
 #else
         int status = 0;
         if (ioctl(m_fd, TIOCMGET, &status) == 0) {
             if (dtr) status |= TIOCM_DTR; else status &= ~TIOCM_DTR;
+            ioctl(m_fd, TIOCMSET, &status);
+        }
+#endif
+    }
+
+    void setRts(bool rts) {
+#ifdef _WIN32
+        EscapeCommFunction(m_handle, rts ? SETRTS : CLRRTS);
+        // Windows usbser.sys only flushes SET_CONTROL_LINE_STATE when DTR is also written.
+        EscapeCommFunction(m_handle, m_dtrState ? SETDTR : CLRDTR);
+#else
+        int status = 0;
+        if (ioctl(m_fd, TIOCMGET, &status) == 0) {
             if (rts) status |= TIOCM_RTS; else status &= ~TIOCM_RTS;
             ioctl(m_fd, TIOCMSET, &status);
         }
 #endif
     }
 
+#ifndef _WIN32
+    void setDtrRts(bool dtr, bool rts) {
+        int status = 0;
+        if (ioctl(m_fd, TIOCMGET, &status) == 0) {
+            if (dtr) status |= TIOCM_DTR; else status &= ~TIOCM_DTR;
+            if (rts) status |= TIOCM_RTS; else status &= ~TIOCM_RTS;
+            ioctl(m_fd, TIOCMSET, &status);
+        }
+    }
+#endif
+
     bool writeAll(const uint8_t* data, size_t len) {
         size_t sent = 0;
         while (sent < len) {
 #ifdef _WIN32
             DWORD chunk = 0;
-            if (!WriteFile(m_handle, data + sent, static_cast<DWORD>(len - sent), &chunk, nullptr)) {
+            if (!WriteFile(m_handle, data + sent, static_cast<DWORD>(len - sent), &chunk, nullptr) || chunk == 0) {
+                DWORD commErr = 0;
+                ClearCommError(m_handle, &commErr, nullptr);
                 return false;
             }
             sent += static_cast<size_t>(chunk);
@@ -373,6 +409,31 @@ public:
         tcdrain(m_fd);
 #endif
         return true;
+    }
+
+    std::string drainBootTextBrief() {
+        std::string out;
+        uint8_t buf[512];
+#ifdef _WIN32
+        COMSTAT stat{};
+        DWORD commErr = 0;
+        if (ClearCommError(m_handle, &commErr, &stat) && stat.cbInQue > 0) {
+            const DWORD want = std::min<DWORD>(stat.cbInQue, static_cast<DWORD>(sizeof(buf)));
+            DWORD got = 0;
+            if (ReadFile(m_handle, buf, want, &got, nullptr) && got > 0) {
+                out.assign(reinterpret_cast<const char*>(buf), reinterpret_cast<const char*>(buf) + got);
+            }
+        }
+#else
+        struct pollfd pfd{m_fd, POLLIN, 0};
+        if (poll(&pfd, 1, 20) > 0 && (pfd.revents & POLLIN)) {
+            const ssize_t r = ::read(m_fd, buf, sizeof(buf));
+            if (r > 0) {
+                out.assign(reinterpret_cast<const char*>(buf), reinterpret_cast<const char*>(buf) + r);
+            }
+        }
+#endif
+        return out;
     }
 
     bool readSlipFrame(std::vector<uint8_t>& outFrame, int timeoutMs) {
@@ -469,73 +530,248 @@ public:
             }
         }
 
-        for (int i = 0; i < drainExtraReplies; i++) {
-            readSlipFrame(slipBuf, 60);
+        if (matched) {
+            for (int i = 0; i < drainExtraReplies; i++) {
+                if (!readSlipFrame(slipBuf, 60)) {
+                    break;
+                }
+            }
         }
         return matched;
     }
 
-    void resetBootloaderClassic() {
+    void resetBootloaderClassic(int bootDelayMs) {
+#ifdef _WIN32
+        setDtr(false); // IO0=HIGH
+        setRts(true);  // EN=LOW, chip in reset
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        setDtr(true);  // IO0=LOW
+        setRts(false); // EN=HIGH, chip out of reset
+        std::this_thread::sleep_for(std::chrono::milliseconds(bootDelayMs));
+        setDtr(false); // IO0=HIGH, done
+#else
         setDtrRts(false, false);
         setDtrRts(true, true);
         setDtrRts(false, true); // IO0=HIGH, EN=LOW (reset)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         setDtrRts(true, false); // IO0=LOW, EN=HIGH (download boot)
-        std::this_thread::sleep_for(std::chrono::milliseconds(55));
+        std::this_thread::sleep_for(std::chrono::milliseconds(bootDelayMs));
         setDtrRts(false, false);
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        setDtr(false);
+#endif
     }
 
     void resetBootloaderUsbJtag() {
-        setDtrRts(false, false);
+        setRts(false);
+        setDtr(false);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        setDtrRts(true, false);
+        setDtr(true);
+        setRts(false);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        setDtrRts(false, true);
-        setDtrRts(false, true);
+        setRts(true);
+        setDtr(false);
+        setRts(true);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        setDtrRts(false, false);
+        setDtr(false);
+        setRts(false);
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
 
     void hardReset() {
-        setDtrRts(false, true);
+        setRts(true);
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
-        setDtrRts(false, false);
+        setRts(false);
     }
 
 private:
 #ifdef _WIN32
     HANDLE m_handle = INVALID_HANDLE_VALUE;
+    bool m_dtrState = false;
 #else
     int m_fd = -1;
 #endif
 };
 
-bool trySyncRom(SERIAL_PORT_LINK& link, bool tryReset, bool useUsbJtag) {
-    if (tryReset) {
+enum class RESET_MODE {
+    NONE,
+    CLASSIC_SHORT,
+    CLASSIC_LONG,
+    USB_JTAG,
+};
+
+bool containsAsciiInsensitive(const std::string& haystack, const char* needle) {
+    if (!needle || !needle[0]) return false;
+    const size_t nLen = std::strlen(needle);
+    if (haystack.size() < nLen) return false;
+    for (size_t i = 0; i <= haystack.size() - nLen; i++) {
+        bool match = true;
+        for (size_t j = 0; j < nLen; j++) {
+            const char a = static_cast<char>(std::tolower(static_cast<unsigned char>(haystack[i + j])));
+            const char b = static_cast<char>(std::tolower(static_cast<unsigned char>(needle[j])));
+            if (a != b) {
+                match = false;
+                break;
+            }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
+bool trySyncRom(SERIAL_PORT_LINK& link,
+                bool noReset,
+                const std::string& deviceName,
+                std::string* outDiag) {
+    const auto syncPayload = ESP_ROM_FLASHER::buildSyncPayload();
+    const bool preferUsbJtag =
+        containsAsciiInsensitive(deviceName, "usbser") ||
+        containsAsciiInsensitive(deviceName, "ttyacm");
+
+    static constexpr RESET_MODE STRAT_NONE[] = {RESET_MODE::NONE};
+    static constexpr RESET_MODE STRAT_USB_JTAG[] = {
+        RESET_MODE::NONE,
+        RESET_MODE::USB_JTAG,
+        RESET_MODE::CLASSIC_SHORT,
+        RESET_MODE::USB_JTAG,
+        RESET_MODE::CLASSIC_LONG,
+    };
+    static constexpr RESET_MODE STRAT_CLASSIC[] = {
+        RESET_MODE::NONE,
+        RESET_MODE::CLASSIC_SHORT,
+        RESET_MODE::CLASSIC_LONG,
+        RESET_MODE::USB_JTAG,
+        RESET_MODE::CLASSIC_SHORT,
+        RESET_MODE::USB_JTAG,
+    };
+
+    const RESET_MODE* strategies = nullptr;
+    size_t strategyCount = 0;
+    if (noReset) {
+        strategies = STRAT_NONE;
+        strategyCount = sizeof(STRAT_NONE) / sizeof(STRAT_NONE[0]);
+    } else if (preferUsbJtag) {
+        strategies = STRAT_USB_JTAG;
+        strategyCount = sizeof(STRAT_USB_JTAG) / sizeof(STRAT_USB_JTAG[0]);
+    } else {
+        strategies = STRAT_CLASSIC;
+        strategyCount = sizeof(STRAT_CLASSIC) / sizeof(STRAT_CLASSIC[0]);
+    }
+
+    bool sawBootLog = false;
+    bool sawWrongBootMode = false;
+    std::string lastBootLine;
+
+    for (size_t sIdx = 0; sIdx < strategyCount; sIdx++) {
+        const RESET_MODE strat = strategies[sIdx];
         link.flushInput();
-        if (useUsbJtag) {
-            link.resetBootloaderUsbJtag();
-        } else {
-            link.resetBootloaderClassic();
+        switch (strat) {
+            case RESET_MODE::NONE:
+                break;
+            case RESET_MODE::CLASSIC_SHORT:
+                link.resetBootloaderClassic(50);
+                break;
+            case RESET_MODE::CLASSIC_LONG:
+                link.resetBootloaderClassic(550);
+                break;
+            case RESET_MODE::USB_JTAG:
+                link.resetBootloaderUsbJtag();
+                break;
+        }
+
+        const std::string bootBanner = link.drainBootTextBrief();
+        if (!bootBanner.empty()) {
+            const size_t pos = bootBanner.find("boot:0x");
+            if (pos != std::string::npos) {
+                sawBootLog = true;
+                const size_t eol = bootBanner.find_first_of("\r\n", pos);
+                lastBootLine = bootBanner.substr(pos, eol == std::string::npos ? 48 : std::min<size_t>(eol - pos, 64));
+                if (bootBanner.find("waiting for download") == std::string::npos) {
+                    sawWrongBootMode = true;
+                }
+            }
+        }
+
+        const int syncTries = (strat == RESET_MODE::NONE && !noReset) ? 2 : 5;
+        for (int i = 0; i < syncTries; i++) {
+            link.flushInput();
+            ESP_ROM_RESPONSE resp{};
+            if (link.executeCommand(ESP_ROM_FLASHER::CMD_SYNC, syncPayload, 0, 150, &resp, 7)) {
+                std::printf("\n");
+                std::fflush(stdout);
+                return true;
+            }
+            std::printf(".");
+            std::fflush(stdout);
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
         }
     }
-    const auto syncPayload = ESP_ROM_FLASHER::buildSyncPayload();
-    for (int i = 0; i < 6; i++) {
-        link.flushInput();
-        ESP_ROM_RESPONSE resp{};
-        if (link.executeCommand(ESP_ROM_FLASHER::CMD_SYNC, syncPayload, 0, 200, &resp, 7)) {
-            return true;
+
+    std::printf("\n");
+    std::fflush(stdout);
+    if (outDiag) {
+        if (sawBootLog && sawWrongBootMode) {
+            *outDiag = "Wrong boot mode (" + lastBootLine + "); hold BOOT, tap RST, and retry.";
+        } else if (sawBootLog) {
+            *outDiag = "Download mode banner detected (" + lastBootLine + ") without SYNC reply; check cable/TX.";
+        } else {
+            *outDiag = "No ROM bootloader SYNC response (hold BOOT, tap RST, and retry or pass --no-reset).";
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     return false;
 }
 
 } // namespace
 
-std::string ESP_ROM_FLASHER::detectDefaultPort() {
+int ESP_ROM_FLASHER::scoreSerialDeviceName(const std::string& deviceName) {
+    if (containsAsciiInsensitive(deviceName, "bthmodem") ||
+        containsAsciiInsensitive(deviceName, "bluetooth")) {
+        return -100;
+    }
+    if (containsAsciiInsensitive(deviceName, "silabser") ||
+        containsAsciiInsensitive(deviceName, "slabvcp") ||
+        containsAsciiInsensitive(deviceName, "vcp") ||
+        containsAsciiInsensitive(deviceName, "cp210") ||
+        containsAsciiInsensitive(deviceName, "ttyusb")) {
+        return 100;
+    }
+    if (containsAsciiInsensitive(deviceName, "usbser") ||
+        containsAsciiInsensitive(deviceName, "ttyacm")) {
+        return 90;
+    }
+    if (containsAsciiInsensitive(deviceName, "ch34") ||
+        containsAsciiInsensitive(deviceName, "ftdibus") ||
+        containsAsciiInsensitive(deviceName, "prolific") ||
+        containsAsciiInsensitive(deviceName, "serialcdc")) {
+        return 80;
+    }
+    if (containsAsciiInsensitive(deviceName, "\\device\\serial")) {
+        return 10;
+    }
+    return 40;
+}
+
+std::vector<SERIAL_PORT_CANDIDATE> ESP_ROM_FLASHER::rankSerialCandidates(const std::vector<SERIAL_PORT_CANDIDATE>& raw) {
+    std::vector<SERIAL_PORT_CANDIDATE> out;
+    for (const auto& item : raw) {
+        if (item.port.empty()) continue;
+        SERIAL_PORT_CANDIDATE c = item;
+        c.score = scoreSerialDeviceName(c.deviceName.empty() ? c.port : c.deviceName);
+        if (c.score < 0) {
+            continue;
+        }
+        out.push_back(c);
+    }
+    std::sort(out.begin(), out.end(), [](const SERIAL_PORT_CANDIDATE& a, const SERIAL_PORT_CANDIDATE& b) {
+        if (a.score != b.score) {
+            return a.score > b.score;
+        }
+        return a.port < b.port;
+    });
+    return out;
+}
+
+std::vector<SERIAL_PORT_CANDIDATE> ESP_ROM_FLASHER::detectCandidatePorts() {
+    std::vector<SERIAL_PORT_CANDIDATE> raw;
 #ifdef _WIN32
     HKEY key = nullptr;
     if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "HARDWARE\\DEVICEMAP\\SERIALCOMM", 0, KEY_READ, &key) == ERROR_SUCCESS) {
@@ -550,18 +786,18 @@ std::string ESP_ROM_FLASHER::detectDefaultPort() {
                 break;
             }
             if (type == REG_SZ && dataLen > 1) {
-                std::string port(reinterpret_cast<const char*>(data));
-                RegCloseKey(key);
-                return port;
+                data[sizeof(data) - 1] = '\0';
+                SERIAL_PORT_CANDIDATE cand;
+                cand.deviceName = std::string(valName, valLen);
+                cand.port = std::string(reinterpret_cast<const char*>(data));
+                raw.push_back(cand);
             }
         }
         RegCloseKey(key);
     }
-    return "";
 #else
     static constexpr const char* PREFIXES[] = {"ttyUSB", "ttyACM"};
     for (const char* prefix : PREFIXES) {
-        std::vector<std::string> found;
         DIR* dir = opendir("/dev");
         if (!dir) {
             continue;
@@ -570,17 +806,21 @@ std::string ESP_ROM_FLASHER::detectDefaultPort() {
         struct dirent* ent = nullptr;
         while ((ent = readdir(dir)) != nullptr) {
             if (std::strncmp(ent->d_name, prefix, pLen) == 0) {
-                found.emplace_back(std::string("/dev/") + ent->d_name);
+                SERIAL_PORT_CANDIDATE cand;
+                cand.port = std::string("/dev/") + ent->d_name;
+                cand.deviceName = cand.port;
+                raw.push_back(cand);
             }
         }
         closedir(dir);
-        if (!found.empty()) {
-            std::sort(found.begin(), found.end());
-            return found.front();
-        }
     }
-    return "";
 #endif
+    return rankSerialCandidates(raw);
+}
+
+std::string ESP_ROM_FLASHER::detectDefaultPort() {
+    const auto candidates = detectCandidatePorts();
+    return candidates.empty() ? std::string("") : candidates.front().port;
 }
 
 bool ESP_ROM_FLASHER::flashMergedBinary(const ESP_FLASH_OPTIONS& opts, std::string* outError) {
@@ -592,11 +832,15 @@ bool ESP_ROM_FLASHER::flashMergedBinary(const ESP_FLASH_OPTIONS& opts, std::stri
         return false;
     };
 
-    const std::string port = (opts.port.empty() || opts.port == "auto")
-        ? detectDefaultPort()
-        : opts.port;
-    if (port.empty()) {
-        return fail("No ESP32-S3 serial bootloader port detected (pass --port /dev/ttyUSB0 or COMx).");
+    const bool autoMode = opts.port.empty() || opts.port == "auto";
+    std::vector<SERIAL_PORT_CANDIDATE> candidates;
+    if (autoMode) {
+        candidates = detectCandidatePorts();
+        if (candidates.empty()) {
+            return fail("No ESP32-S3 USB serial bootloader port detected (Bluetooth COM ports skipped). Pass --port COMx or /dev/ttyUSB0.");
+        }
+    } else {
+        candidates.push_back({opts.port, opts.port, 100});
     }
 
     std::vector<uint8_t> image;
@@ -627,22 +871,40 @@ bool ESP_ROM_FLASHER::flashMergedBinary(const ESP_FLASH_OPTIONS& opts, std::stri
     }
 
     SERIAL_PORT_LINK link;
-    std::string err;
-    if (!link.openPort(port, INITIAL_BAUD, &err)) {
-        return fail(err);
+    std::string activePort;
+    std::string lastAttemptErr;
+
+    for (const auto& cand : candidates) {
+        std::string err;
+        if (!link.openPort(cand.port, INITIAL_BAUD, &err)) {
+            std::fprintf(stderr, "[OPTIFI-FLASH] Skipping %s (%s): %s\n",
+                         cand.port.c_str(),
+                         cand.deviceName.c_str(),
+                         err.c_str());
+            lastAttemptErr = err;
+            continue;
+        }
+
+        std::printf("[OPTIFI-FLASH] Connecting to ESP32-S3 ROM bootloader on %s (%s)",
+                    cand.port.c_str(),
+                    cand.deviceName.c_str());
+        std::fflush(stdout);
+
+        std::string syncDiag;
+        if (trySyncRom(link, opts.noReset, cand.deviceName, &syncDiag)) {
+            activePort = cand.port;
+            break;
+        }
+        lastAttemptErr = cand.port + ": " + syncDiag;
+        link.closePort();
     }
 
-    std::printf("[OPTIFI-FLASH] Connecting to ESP32-S3 ROM bootloader on %s...\n", port.c_str());
-    std::fflush(stdout);
-
-    bool synced = trySyncRom(link, !opts.noReset, false);
-    if (!synced && !opts.noReset) {
-        synced = trySyncRom(link, true, true);
+    if (activePort.empty()) {
+        return fail(lastAttemptErr.empty()
+                        ? "Timed out waiting for ESP32-S3 ROM bootloader SYNC."
+                        : lastAttemptErr);
     }
-    if (!synced) {
-        return fail("Timed out waiting for ESP32-S3 ROM bootloader SYNC (hold BOOT, tap RST, retry or pass --no-reset).");
-    }
-    std::printf("[OPTIFI-FLASH] Bootloader SYNC OK.\n");
+    std::printf("[OPTIFI-FLASH] Bootloader SYNC OK on %s.\n", activePort.c_str());
 
     if (opts.verifySyncOnly) {
         return true;
@@ -660,14 +922,15 @@ bool ESP_ROM_FLASHER::flashMergedBinary(const ESP_FLASH_OPTIONS& opts, std::stri
     if (opts.baud > INITIAL_BAUD) {
         if (link.executeCommand(CMD_CHANGE_BAUDRATE, buildChangeBaudPayload(opts.baud, 0), 0, 1000, &resp)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            if (link.setBaud(opts.baud, &err)) {
+            std::string baudErr;
+            if (link.setBaud(opts.baud, &baudErr)) {
                 link.flushInput();
-                if (trySyncRom(link, false, false)) {
+                if (trySyncRom(link, true, activePort, nullptr)) {
                     activeBaud = opts.baud;
                     std::printf("[OPTIFI-FLASH] Switched ROM UART baud -> %u\n", activeBaud);
                 } else {
                     link.setBaud(INITIAL_BAUD);
-                    trySyncRom(link, false, false);
+                    trySyncRom(link, true, activePort, nullptr);
                 }
             }
         }
