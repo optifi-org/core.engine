@@ -120,12 +120,29 @@ else()
     target_link_libraries(optifi_core_lib PUBLIC ${LIBUSB_LIBRARIES} Threads::Threads)
 endif()
 
-# --- Executable ---
+# --- Standalone Zero-Dependency ESP32-S3 ROM Flasher Library ---
+add_library(optifi_flash_lib STATIC common/src/flash/esp_rom_flasher.cpp)
+target_include_directories(optifi_flash_lib PUBLIC common/include)
+if(MSVC)
+    target_compile_options(optifi_flash_lib PRIVATE /W4)
+else()
+    target_compile_options(optifi_flash_lib PRIVATE -Wall -Wextra)
+endif()
+
+# --- Executables ---
 add_executable(optifi-core-engine common/src/main.cpp)
 target_link_libraries(optifi-core-engine PRIVATE optifi_core_lib)
+
+add_executable(optifi-flash common/src/flash/flash_main.cpp)
+target_link_libraries(optifi-flash PRIVATE optifi_flash_lib)
+
+if(MINGW)
+    target_link_options(optifi-core-engine PRIVATE -static-libgcc -static-libstdc++ -Wl,-Bstatic -lpthread -Wl,-Bdynamic)
+    target_link_options(optifi-flash PRIVATE -static -static-libgcc -static-libstdc++)
+endif()
 
 # --- Unit Tests ---
 enable_testing()
 add_executable(optifi_tests tests/test_core_engine.cpp)
-target_link_libraries(optifi_tests PRIVATE optifi_core_lib)
+target_link_libraries(optifi_tests PRIVATE optifi_core_lib optifi_flash_lib)
 add_test(NAME optifi_core_tests COMMAND optifi_tests)

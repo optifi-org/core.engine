@@ -61,6 +61,10 @@ bool WINDOWS_IPC_SERVER::popPendingTraceMode(bool* outEnabled) {
     return m_mailbox.popPendingTraceMode(outEnabled);
 }
 
+bool WINDOWS_IPC_SERVER::popPendingShutdownBridge() {
+    return m_mailbox.popPendingShutdownBridge();
+}
+
 bool WINDOWS_IPC_SERVER::broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes, uint64_t packetCount) {
     if (m_pipe == INVALID_HANDLE_VALUE) {
         return false;

@@ -75,6 +75,10 @@ bool LINUX_IPC_SERVER::popPendingTraceMode(bool* outEnabled) {
     return m_mailbox.popPendingTraceMode(outEnabled);
 }
 
+bool LINUX_IPC_SERVER::popPendingShutdownBridge() {
+    return m_mailbox.popPendingShutdownBridge();
+}
+
 bool LINUX_IPC_SERVER::broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes, uint64_t packetCount) {
     const int cli = m_clientFd.load();
     if (cli < 0) {

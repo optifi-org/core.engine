@@ -22,6 +22,12 @@
     static_cast<uint16_t>(static_cast<uint16_t>((buf)[0]) |                    \
                           (static_cast<uint16_t>((buf)[1]) << 8))
 
+#define OPTIFI_READ_U32_LE(buf)                                                \
+    (static_cast<uint32_t>((buf)[0]) |                                         \
+     (static_cast<uint32_t>((buf)[1]) << 8) |                                  \
+     (static_cast<uint32_t>((buf)[2]) << 16) |                                 \
+     (static_cast<uint32_t>((buf)[3]) << 24))
+
 #define OPTIFI_WRITE_U16_BE(buf, val)                                          \
     do {                                                                       \
         (buf)[0] = static_cast<uint8_t>(((val) >> 8) & 0xFFU);                 \

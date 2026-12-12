@@ -35,6 +35,7 @@ public:
         (void)outEnabled;
         return false;
     }
+    virtual bool popPendingShutdownBridge() { return false; }
     virtual bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes, uint64_t packetCount = 1) = 0;
     virtual bool broadcastMessage(const char* msg) = 0;
 };

@@ -76,14 +76,14 @@ bool LINUX_ADAPTER::startSession(uint32_t bufferSize) {
 }
 
 void LINUX_ADAPTER::shutdown() {
-    if (m_networkConfigured) {
-        cleanupNetworkState();
-        m_networkConfigured = false;
-    }
     if (m_fd >= 0) {
         OPTIFI_LOG_INFO(OPTIFI_TAG_ADAPTER, "Closing TUN device.");
         close(m_fd);
         m_fd = -1;
+    }
+    if (m_networkConfigured) {
+        cleanupNetworkState();
+        m_networkConfigured = false;
     }
 }
 
@@ -296,7 +296,8 @@ void LINUX_ADAPTER::ensureDailyDriverDns(bool forceConfigure) {
 
     if (geteuid() == 0) {
         struct stat bakSt{};
-        if (lstat(SAVED_RESOLV_BACKUP_PATH, &bakSt) != 0) {
+        if (lstat(SAVED_RESOLV_BACKUP_PATH, &bakSt) != 0 &&
+            !fileContains("/etc/resolv.conf", "# OptiFi daily-driver DNS")) {
             FILE* src = std::fopen("/etc/resolv.conf", "rb");
             FILE* dst = std::fopen(SAVED_RESOLV_BACKUP_PATH, "wb");
             if (dst) {
@@ -333,11 +334,7 @@ void LINUX_ADAPTER::ensureDailyDriverDns(bool forceConfigure) {
     std::snprintf(
         rawCmd,
         sizeof(rawCmd),
-        "sh -c '[ ! -L /etc/resolv.conf ] && "
-        "{ [ -e %s ] || cp -a /etc/resolv.conf %s 2>/dev/null || : > %s; } && "
-        "printf \"# OptiFi daily-driver DNS\\nnameserver %s\\nnameserver %s\\n\" > /etc/resolv.conf' "
-        "2>/dev/null || true",
-        SAVED_RESOLV_BACKUP_PATH,
+        "sh -c '[ ! -L /etc/resolv.conf ] && { [ -e %s ] || grep -q \"# OptiFi daily-driver DNS\" /etc/resolv.conf 2>/dev/null || cp -a /etc/resolv.conf %s 2>/dev/null; } && printf \"# OptiFi daily-driver DNS\\nnameserver %s\\nnameserver %s\\n\" > /etc/resolv.conf' 2>/dev/null || true",
         SAVED_RESOLV_BACKUP_PATH,
         SAVED_RESOLV_BACKUP_PATH,
         OPTIFI_DNS_PRIMARY,
@@ -370,21 +367,47 @@ void LINUX_ADAPTER::cleanupNetworkState() {
     std::snprintf(rawCmd, sizeof(rawCmd), "resolvectl revert %s >/dev/null 2>&1 || true", m_name);
     execPriv(rawCmd);
 
-    std::snprintf(
-        rawCmd,
-        sizeof(rawCmd),
-        "sh -c '[ -f %s ] && [ ! -L /etc/resolv.conf ] && cp -a %s /etc/resolv.conf 2>/dev/null || true; "
-        "rm -f %s' 2>/dev/null || true",
-        SAVED_RESOLV_BACKUP_PATH,
-        SAVED_RESOLV_BACKUP_PATH,
-        SAVED_RESOLV_BACKUP_PATH);
-    execPriv(rawCmd);
-
     std::snprintf(rawCmd, sizeof(rawCmd), "ip addr flush dev %s 2>/dev/null || true", m_name);
     execPriv(rawCmd);
 
     std::snprintf(rawCmd, sizeof(rawCmd), "ip link set dev %s down 2>/dev/null || true", m_name);
     execPriv(rawCmd);
+
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip tuntap del dev %s mode tap 2>/dev/null || true", m_name);
+    execPriv(rawCmd);
+
+    if (geteuid() == 0) {
+        struct stat resSt{};
+        if (lstat("/etc/resolv.conf", &resSt) == 0 && !S_ISLNK(resSt.st_mode)) {
+            if (lstat(SAVED_RESOLV_BACKUP_PATH, &resSt) == 0 &&
+                !fileContains(SAVED_RESOLV_BACKUP_PATH, "# OptiFi daily-driver DNS")) {
+                FILE* src = std::fopen(SAVED_RESOLV_BACKUP_PATH, "rb");
+                FILE* dst = std::fopen("/etc/resolv.conf", "wb");
+                if (src && dst) {
+                    char copyBuf[512];
+                    size_t n = 0;
+                    while ((n = std::fread(copyBuf, 1, sizeof(copyBuf), src)) > 0) {
+                        std::fwrite(copyBuf, 1, n, dst);
+                    }
+                }
+                if (src) std::fclose(src);
+                if (dst) std::fclose(dst);
+            } else if (fileContains("/etc/resolv.conf", "# OptiFi daily-driver DNS")) {
+                std::remove("/etc/resolv.conf");
+            }
+        }
+        std::remove(SAVED_RESOLV_BACKUP_PATH);
+    } else {
+        std::snprintf(
+            rawCmd,
+            sizeof(rawCmd),
+            "sh -c 'if [ ! -L /etc/resolv.conf ]; then if [ -f %s ] && ! grep -q \"# OptiFi daily-driver DNS\" %s; then cp -a %s /etc/resolv.conf; elif grep -q \"# OptiFi daily-driver DNS\" /etc/resolv.conf 2>/dev/null; then rm -f /etc/resolv.conf; fi; fi; rm -f %s' 2>/dev/null || true",
+            SAVED_RESOLV_BACKUP_PATH,
+            SAVED_RESOLV_BACKUP_PATH,
+            SAVED_RESOLV_BACKUP_PATH,
+            SAVED_RESOLV_BACKUP_PATH);
+        execPriv(rawCmd);
+    }
 
     // Ensure at least one non-OptiFi default route remains active; restore backed-up routes if missing
     bool hasDefaultRoute = false;
@@ -410,6 +433,8 @@ void LINUX_ADAPTER::cleanupNetworkState() {
         }
     }
 
+    execPriv("nmcli general reload dns-full >/dev/null 2>&1 || true");
+    execPriv("systemctl try-reload-or-restart systemd-resolved >/dev/null 2>&1 || true");
     std::remove(SAVED_ROUTES_BACKUP_PATH);
 }
 

@@ -85,6 +85,10 @@ bool IPC_CODEC::parseCommand(const char* rawCmd, IPC_COMMAND* outCmd) {
         outCmd->type = IPC_COMMAND_TYPE::FORGET_WIFI;
         return true;
     }
+    if (std::strstr(rawCmd, OPTIFI_IPC_CMD_SHUTDOWN_BRIDGE) != nullptr) {
+        outCmd->type = IPC_COMMAND_TYPE::SHUTDOWN_BRIDGE;
+        return true;
+    }
 
     const size_t tracePrefixLen = std::strlen(OPTIFI_IPC_CMD_SET_TRACE);
     if (std::strncmp(rawCmd, OPTIFI_IPC_CMD_SET_TRACE, tracePrefixLen) == 0 && rawCmd[tracePrefixLen] == '|') {
@@ -395,6 +399,9 @@ void IPC_COMMAND_MAILBOX::processBuffer(const char* rawBuf, size_t len) {
             OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Command: SET_TRACE=%d", cmd.traceEnabled ? 1 : 0);
             m_traceEnabled.store(cmd.traceEnabled);
             m_traceDirty.store(true);
+        } else if (cmd.type == IPC_COMMAND_TYPE::SHUTDOWN_BRIDGE) {
+            OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Command: SHUTDOWN_BRIDGE");
+            m_pendingShutdownBridge.store(true);
         }
     }
 }
@@ -429,4 +436,8 @@ bool IPC_COMMAND_MAILBOX::popPendingWifiConnect(char* outSsid,
 
 bool IPC_COMMAND_MAILBOX::popPendingForgetWifi() {
     return m_pendingForget.exchange(false);
+}
+
+bool IPC_COMMAND_MAILBOX::popPendingShutdownBridge() {
+    return m_pendingShutdownBridge.exchange(false);
 }

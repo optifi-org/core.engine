@@ -188,6 +188,7 @@ void BRIDGE_ENGINE::runControlTick(std::time_t now) {
     publishPeriodicStats(now);
     checkHardwareReconnect(now);
     syncTraceMode();
+    syncBridgeShutdown();
     syncPowerPreset();
     syncScanRequest();
     syncWifiConfig();
@@ -344,6 +345,15 @@ void BRIDGE_ENGINE::syncTraceMode() {
     if (m_ipcServer->popPendingTraceMode(&traceOn)) {
         m_diagTraceEnabled.store(traceOn, std::memory_order_relaxed);
         OPTIFI_LOG_INFO(OPTIFI_TAG_CORE, "On-demand packet tracing -> %s", traceOn ? "ENABLED" : "DISABLED");
+    }
+}
+
+void BRIDGE_ENGINE::syncBridgeShutdown() {
+    if (m_ipcServer->popPendingShutdownBridge()) {
+        m_shutdownRequested.store(true);
+        OPTIFI_LOG_INFO(OPTIFI_TAG_CORE, "Graceful bridge shutdown requested over IPC.");
+        m_ipcServer->broadcastMessage("MSG|SYSTEM: Shutting down bridge and restoring host network...");
+        stop();
     }
 }
 

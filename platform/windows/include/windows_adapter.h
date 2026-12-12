@@ -28,6 +28,7 @@ public:
 
 private:
     void configureNetwork() const;
+    void cleanupNetwork() const;
     static bool runSystemCommand(const char* command);
     static bool runPowershellCommand(const char* script);
 
@@ -36,5 +37,6 @@ private:
     WINTUN_ADAPTER_HANDLE m_adapter = nullptr;
     WINTUN_SESSION_HANDLE m_session = nullptr;
     HANDLE m_waitEvent = nullptr;
+    bool m_networkConfigured = false;
     uint8_t m_rxFrame[OPTIFI_IO_BUFFER_SIZE]{};
 };

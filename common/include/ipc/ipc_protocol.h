@@ -19,7 +19,8 @@ enum class IPC_COMMAND_TYPE : uint8_t {
     SCAN_WIFI,
     CONNECT_WIFI,
     FORGET_WIFI,
-    SET_TRACE
+    SET_TRACE,
+    SHUTDOWN_BRIDGE
 };
 
 struct IPC_COMMAND {
@@ -113,6 +114,7 @@ public:
     bool popPendingWifiConnect(char* outSsid, size_t ssidCap, char* outPass, size_t passCap);
     bool popPendingForgetWifi();
     bool popPendingTraceMode(bool* outEnabled);
+    bool popPendingShutdownBridge();
 
 private:
     std::atomic<DRIVER_PRESET> m_preset{DRIVER_PRESET::BALANCED};
@@ -120,6 +122,7 @@ private:
     std::atomic<bool> m_pendingForget{false};
     std::atomic<bool> m_traceDirty{false};
     std::atomic<bool> m_traceEnabled{false};
+    std::atomic<bool> m_pendingShutdownBridge{false};
     std::mutex m_wifiMutex;
     bool m_pendingWifiConnect = false;
     char m_pendingSsid[33]{};

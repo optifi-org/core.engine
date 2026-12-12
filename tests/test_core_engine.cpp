@@ -25,6 +25,7 @@
 #include "config/engine_constants.h"
 #include "config/optifi_macros.h"
 #include "engine/bridge_engine.h"
+#include "flash/esp_rom_flasher.h"
 #include "hardware/i_hardware.h"
 #include "ipc/i_ipc_server.h"
 #include "ipc/ipc_protocol.h"
@@ -152,6 +153,11 @@ public:
         if (outEnabled) *outEnabled = pendingTraceVal;
         return true;
     }
+    bool popPendingShutdownBridge() override {
+        const bool v = pendingShutdownBridge;
+        pendingShutdownBridge = false;
+        return v;
+    }
 
     bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes, uint64_t packetCount = 1) override {
         OPTIFI_UNUSED(cpuCostUs);
@@ -176,6 +182,7 @@ public:
     bool pendingForgetWifi = false;
     bool pendingTraceDirty = false;
     bool pendingTraceVal = false;
+    bool pendingShutdownBridge = false;
     std::string pendingWifiSsid;
     std::string pendingWifiPass;
     int telemetryCount = 0;
@@ -272,6 +279,16 @@ static void test_ipc_codec() {
     TEST_CHECK(IPC_CODEC::parseCommand("SET_TRACE|0\n", &cmd));
     TEST_CHECK(cmd.type == IPC_COMMAND_TYPE::SET_TRACE);
     TEST_CHECK(!cmd.traceEnabled);
+
+    TEST_CHECK(IPC_CODEC::parseCommand("SHUTDOWN_BRIDGE\n", &cmd));
+    TEST_CHECK(cmd.type == IPC_COMMAND_TYPE::SHUTDOWN_BRIDGE);
+    {
+        IPC_COMMAND_MAILBOX box;
+        const char raw[] = "SHUTDOWN_BRIDGE\n";
+        box.processBuffer(raw, sizeof(raw) - 1);
+        TEST_CHECK(box.popPendingShutdownBridge());
+        TEST_CHECK(!box.popPendingShutdownBridge());
+    }
 
     char buf[256];
     TEST_CHECK(IPC_CODEC::formatTelemetry(buf, sizeof(buf), 50, 128) > 0);
@@ -573,6 +590,72 @@ static void test_reconnect_resyncs_preset_and_maintains_adapter() {
     TEST_CHECK(adPtr->maintainCount >= 1);
 }
 
+static void test_shutdown_bridge_ipc_stops_engine() {
+    auto adapter = std::make_unique<FAKE_ADAPTER>();
+    auto hardware = std::make_unique<FAKE_HARDWARE>();
+    auto ipc = std::make_unique<FAKE_IPC_SERVER>();
+    FAKE_IPC_SERVER* ipcPtr = ipc.get();
+
+    BRIDGE_ENGINE engine(std::move(adapter), std::move(hardware), std::move(ipc), "/tmp/test_optifi.sock");
+    TEST_CHECK(engine.initialize());
+    TEST_CHECK(!engine.isShutdownRequested());
+
+    ipcPtr->pendingShutdownBridge = true;
+    engine.stepOnce();
+
+    TEST_CHECK(engine.isShutdownRequested());
+    TEST_CHECK(!ipcPtr->pendingShutdownBridge);
+    TEST_CHECK(ipcPtr->lastMsg.find("Shutting down bridge") != std::string::npos);
+}
+
+static void test_esp_rom_flasher_codec() {
+    const uint8_t sample[4] = {0x11, 0x22, 0x33, 0x44};
+    TEST_CHECK(ESP_ROM_FLASHER::computeChecksum(sample, sizeof(sample)) ==
+               (ESP_ROM_FLASHER::CHECKSUM_MAGIC ^ 0x11U ^ 0x22U ^ 0x33U ^ 0x44U));
+
+    const uint8_t raw[3] = {ESP_ROM_FLASHER::SLIP_END, 0x55, ESP_ROM_FLASHER::SLIP_ESC};
+    const auto slip = ESP_ROM_FLASHER::slipEncode(raw, sizeof(raw));
+    TEST_CHECK(slip.size() == 7);
+    TEST_CHECK(slip[0] == ESP_ROM_FLASHER::SLIP_END);
+    TEST_CHECK(slip[1] == ESP_ROM_FLASHER::SLIP_ESC && slip[2] == ESP_ROM_FLASHER::SLIP_ESC_END);
+    TEST_CHECK(slip[3] == 0x55);
+    TEST_CHECK(slip[4] == ESP_ROM_FLASHER::SLIP_ESC && slip[5] == ESP_ROM_FLASHER::SLIP_ESC_ESC);
+    TEST_CHECK(slip[6] == ESP_ROM_FLASHER::SLIP_END);
+
+    const auto beginPayload = ESP_ROM_FLASHER::buildFlashBeginPayload(4096, 4, 1024, 0x0);
+    TEST_CHECK(beginPayload.size() == 20);
+    TEST_CHECK(OPTIFI_READ_U32_LE(&beginPayload[0]) == 4096U);
+    TEST_CHECK(OPTIFI_READ_U32_LE(&beginPayload[4]) == 4U);
+    TEST_CHECK(OPTIFI_READ_U32_LE(&beginPayload[8]) == 1024U);
+    TEST_CHECK(OPTIFI_READ_U32_LE(&beginPayload[12]) == 0U);
+    TEST_CHECK(OPTIFI_READ_U32_LE(&beginPayload[16]) == 0U);
+
+    const auto dataPayload = ESP_ROM_FLASHER::buildFlashDataPayload(sample, sizeof(sample), 7U);
+    TEST_CHECK(dataPayload.size() == 20);
+    TEST_CHECK(OPTIFI_READ_U32_LE(&dataPayload[0]) == 4U);
+    TEST_CHECK(OPTIFI_READ_U32_LE(&dataPayload[4]) == 7U);
+    TEST_CHECK(std::memcmp(&dataPayload[16], sample, sizeof(sample)) == 0);
+
+    const auto endReboot = ESP_ROM_FLASHER::buildFlashEndPayload(true);
+    TEST_CHECK(endReboot.size() == 4 && OPTIFI_READ_U32_LE(endReboot.data()) == 0U);
+
+    const uint8_t okBody[12] = {
+        0x01, ESP_ROM_FLASHER::CMD_SYNC, 0x04, 0x00, 0x07, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00
+    };
+    ESP_ROM_RESPONSE okResp{};
+    TEST_CHECK(ESP_ROM_FLASHER::parseResponseFrame(okBody, sizeof(okBody), &okResp));
+    TEST_CHECK(okResp.op == ESP_ROM_FLASHER::CMD_SYNC && okResp.value == 7U && okResp.ok);
+
+    const uint8_t errBody[10] = {
+        0x01, ESP_ROM_FLASHER::CMD_FLASH_BEGIN, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x05
+    };
+    ESP_ROM_RESPONSE errResp{};
+    TEST_CHECK(ESP_ROM_FLASHER::parseResponseFrame(errBody, sizeof(errBody), &errResp));
+    TEST_CHECK(!errResp.ok && errResp.status == 1 && errResp.error == 5);
+}
+
 int main() {
     test_opti_protocol();
     test_ipc_codec();
@@ -580,6 +663,8 @@ int main() {
     test_bridge_engine_step();
     test_binary_esp_telemetry_and_oflog();
     test_reconnect_resyncs_preset_and_maintains_adapter();
+    test_shutdown_bridge_ipc_stops_engine();
+    test_esp_rom_flasher_codec();
     std::printf("[TEST] All core unit tests passed.\n");
     return 0;
 }

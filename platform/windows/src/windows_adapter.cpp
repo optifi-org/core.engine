@@ -44,6 +44,7 @@ bool WINDOWS_ADAPTER::initialize() {
     }
 
     configureNetwork();
+    m_networkConfigured = true;
     return true;
 }
 
@@ -65,6 +66,10 @@ bool WINDOWS_ADAPTER::startSession(uint32_t bufferSize) {
 }
 
 void WINDOWS_ADAPTER::shutdown() {
+    if (m_networkConfigured) {
+        cleanupNetwork();
+        m_networkConfigured = false;
+    }
     if (m_session && m_wintun.endSession) {
         m_wintun.endSession(m_session);
         m_session = nullptr;
@@ -173,6 +178,24 @@ void WINDOWS_ADAPTER::configureNetwork() const {
         OPTIFI_DIAG_ROUTE_IP,
         OPTIFI_DIAG_ROUTE_IP,
         OPTIFI_GATEWAY_IP);
+    runPowershellCommand(psScript);
+}
+
+void WINDOWS_ADAPTER::cleanupNetwork() const {
+    OPTIFI_LOG_INFO(OPTIFI_TAG_ADAPTER, "Cleaning up Wintun routes and DNS cache...");
+    char psScript[PS_CMD_BUF_SIZE];
+    std::snprintf(
+        psScript,
+        sizeof(psScript),
+        "Get-NetRoute -DestinationPrefix '%s' -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue; "
+        "$a=Get-NetAdapter | Where-Object { $_.InterfaceDescription -like 'OptiFi Tunnel*' -or $_.Name -like 'OptiFi*' } -ErrorAction SilentlyContinue; "
+        "if ($a) { "
+        "Get-NetRoute -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue; "
+        "Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue; "
+        "Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue "
+        "}; "
+        "Clear-DnsClientCache -ErrorAction SilentlyContinue",
+        OPTIFI_DIAG_ROUTE_IP);
     runPowershellCommand(psScript);
 }
 

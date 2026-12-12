@@ -64,6 +64,7 @@ public:
     void run();
     void stop();
     void stepOnce();
+    bool isShutdownRequested() const { return m_shutdownRequested.load(); }
 
     const BRIDGE_STATS& getStats() const;
 
@@ -81,6 +82,7 @@ private:
     void publishPeriodicStats(std::time_t now);
     void checkHardwareReconnect(std::time_t now);
     void syncTraceMode();
+    void syncBridgeShutdown();
     void syncPowerPreset();
     void syncScanRequest();
     void syncWifiConfig();
@@ -110,6 +112,7 @@ private:
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_controlRunning{false};
     std::atomic<bool> m_usbRxRunning{false};
+    std::atomic<bool> m_shutdownRequested{false};
     std::atomic<bool> m_diagTraceEnabled{OPTIFI_DEFAULT_DIAG_TRACE != 0};
     std::atomic<ENGINE_STAGE> m_debugStage{ENGINE_STAGE::STARTUP};
     std::thread m_controlThread;
