@@ -8,6 +8,7 @@
 #include "config/engine_constants.h"
 #include "ipc/ipc_protocol.h"
 
+#include <cstdio>
 #include <cstring>
 #include <poll.h>
 #include <sys/socket.h>
@@ -121,7 +122,7 @@ void LINUX_IPC_SERVER::serverLoop() {
     struct sockaddr_un addr;
     std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    std::strncpy(addr.sun_path, m_path, sizeof(addr.sun_path) - 1);
+    std::snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", m_path);
 
     if (bind(m_serverFd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
         OPTIFI_LOG_ERR(OPTIFI_TAG_IPC, "FAILED to bind socket %s", m_path);

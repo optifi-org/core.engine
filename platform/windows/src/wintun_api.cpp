@@ -6,10 +6,12 @@
 
 #include "wintun_api.h"
 #include "config/engine_constants.h"
+#include <cstdint>
 
-#define OPTIFI_LOAD_WINTUN_PROC(lib, member, type, symbolName)                 \
-    do {                                                                       \
-        (member) = reinterpret_cast<type*>(GetProcAddress((lib), (symbolName))); \
+#define OPTIFI_LOAD_WINTUN_PROC(lib, member, type, symbolName)                                  \
+    do {                                                                                        \
+        (member) = reinterpret_cast<type*>(                                                     \
+            reinterpret_cast<std::uintptr_t>(GetProcAddress((lib), (symbolName))));             \
         if (!(member)) {                                                       \
             OPTIFI_LOG_ERR(OPTIFI_TAG_ADAPTER,                                 \
                            "CRITICAL: Missing Wintun export: %s",              \

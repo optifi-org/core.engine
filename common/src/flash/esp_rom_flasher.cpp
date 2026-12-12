@@ -30,11 +30,6 @@
 #include <unistd.h>
 #endif
 
-static void appendU16Le(std::vector<uint8_t>& out, uint16_t v) {
-    out.push_back(static_cast<uint8_t>(v & 0xFFU));
-    out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFU));
-}
-
 static void appendU32Le(std::vector<uint8_t>& out, uint32_t v) {
     out.push_back(static_cast<uint8_t>(v & 0xFFU));
     out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFU));
@@ -53,24 +48,31 @@ uint32_t ESP_ROM_FLASHER::computeChecksum(const uint8_t* data, size_t len) {
 }
 
 std::vector<uint8_t> ESP_ROM_FLASHER::slipEncode(const uint8_t* raw, size_t len) {
-    std::vector<uint8_t> out;
-    out.reserve(len + 16);
-    out.push_back(SLIP_END);
+    size_t encodedLen = 2; // leading + trailing SLIP_END
+    if (raw) {
+        for (size_t i = 0; i < len; i++) {
+            const uint8_t b = raw[i];
+            encodedLen += (b == SLIP_END || b == SLIP_ESC) ? 2U : 1U;
+        }
+    }
+    std::vector<uint8_t> out(encodedLen);
+    size_t pos = 0;
+    out[pos++] = SLIP_END;
     if (raw) {
         for (size_t i = 0; i < len; i++) {
             const uint8_t b = raw[i];
             if (b == SLIP_END) {
-                out.push_back(SLIP_ESC);
-                out.push_back(SLIP_ESC_END);
+                out[pos++] = SLIP_ESC;
+                out[pos++] = SLIP_ESC_END;
             } else if (b == SLIP_ESC) {
-                out.push_back(SLIP_ESC);
-                out.push_back(SLIP_ESC_ESC);
+                out[pos++] = SLIP_ESC;
+                out[pos++] = SLIP_ESC_ESC;
             } else {
-                out.push_back(b);
+                out[pos++] = b;
             }
         }
     }
-    out.push_back(SLIP_END);
+    out[pos++] = SLIP_END;
     return out;
 }
 
@@ -78,14 +80,17 @@ std::vector<uint8_t> ESP_ROM_FLASHER::buildCommandFrame(uint8_t op,
                                                         const uint8_t* payload,
                                                         size_t payloadLen,
                                                         uint32_t checksum) {
-    std::vector<uint8_t> raw;
-    raw.reserve(8 + payloadLen);
-    raw.push_back(0x00); // direction = request
-    raw.push_back(op);
-    appendU16Le(raw, static_cast<uint16_t>(payloadLen));
-    appendU32Le(raw, checksum);
+    std::vector<uint8_t> raw(8 + payloadLen);
+    raw[0] = 0x00; // direction = request
+    raw[1] = op;
+    raw[2] = static_cast<uint8_t>(payloadLen & 0xFFU);
+    raw[3] = static_cast<uint8_t>((payloadLen >> 8) & 0xFFU);
+    raw[4] = static_cast<uint8_t>(checksum & 0xFFU);
+    raw[5] = static_cast<uint8_t>((checksum >> 8) & 0xFFU);
+    raw[6] = static_cast<uint8_t>((checksum >> 16) & 0xFFU);
+    raw[7] = static_cast<uint8_t>((checksum >> 24) & 0xFFU);
     if (payload && payloadLen > 0) {
-        raw.insert(raw.end(), payload, payload + payloadLen);
+        std::memcpy(raw.data() + 8, payload, payloadLen);
     }
     return slipEncode(raw.data(), raw.size());
 }

@@ -41,9 +41,8 @@ if(OPTIFI_WINDOWS)
     )
     set(PLATFORM_INCLUDE_DIRS
         platform/windows/include
-        third-party/wintun
     )
-    add_definitions(-D_WIN32_WINNT=0x0600)
+    add_definitions(-D_WIN32_WINNT=0x0600 -DWIN32_LEAN_AND_MEAN)
 else()
     set(PLATFORM_SOURCES
         platform/linux/src/linux_adapter.cpp
@@ -124,11 +123,14 @@ target_include_directories(optifi_core_lib
         ${PLATFORM_INCLUDE_DIRS}
         ${LIBUSB_INC}
 )
+if(OPTIFI_WINDOWS)
+    target_include_directories(optifi_core_lib SYSTEM PUBLIC third-party/wintun)
+endif()
 
 if(MSVC)
     target_compile_options(optifi_core_lib PRIVATE /W4)
 else()
-    target_compile_options(optifi_core_lib PRIVATE -Wall -Wextra)
+    target_compile_options(optifi_core_lib PRIVATE -Wall -Wextra -Werror)
 endif()
 
 if(OPTIFI_WINDOWS)
@@ -153,7 +155,7 @@ endif()
 if(MSVC)
     target_compile_options(optifi_flash_lib PRIVATE /W4)
 else()
-    target_compile_options(optifi_flash_lib PRIVATE -Wall -Wextra)
+    target_compile_options(optifi_flash_lib PRIVATE -Wall -Wextra -Werror)
 endif()
 
 # --- Executables ---
@@ -163,13 +165,21 @@ target_link_libraries(optifi-core-engine PRIVATE optifi_core_lib)
 add_executable(optifi-flash common/src/flash/flash_main.cpp)
 target_link_libraries(optifi-flash PRIVATE optifi_flash_lib)
 
-if(MINGW)
-    target_link_options(optifi-core-engine PRIVATE -static-libgcc -static-libstdc++ -Wl,-Bstatic -lpthread -Wl,-Bdynamic)
-    target_link_options(optifi-flash PRIVATE -static -static-libgcc -static-libstdc++)
-endif()
-
 # --- Unit Tests ---
 enable_testing()
 add_executable(optifi_tests tests/test_core_engine.cpp)
 target_link_libraries(optifi_tests PRIVATE optifi_core_lib optifi_flash_lib)
 add_test(NAME optifi_core_tests COMMAND optifi_tests)
+
+if(MINGW)
+    set(OPTIFI_MINGW_STATIC_FLAGS
+        -static-libgcc
+        -static-libstdc++
+        -Wl,-Bstatic,--whole-archive
+        -lwinpthread
+        -Wl,--no-whole-archive,-Bdynamic
+    )
+    target_link_options(optifi-core-engine PRIVATE ${OPTIFI_MINGW_STATIC_FLAGS})
+    target_link_options(optifi-flash PRIVATE -static ${OPTIFI_MINGW_STATIC_FLAGS})
+    target_link_options(optifi_tests PRIVATE ${OPTIFI_MINGW_STATIC_FLAGS})
+endif()
