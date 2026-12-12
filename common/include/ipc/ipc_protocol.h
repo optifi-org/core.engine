@@ -18,12 +18,14 @@ enum class IPC_COMMAND_TYPE : uint8_t {
     SET_PRESET,
     SCAN_WIFI,
     CONNECT_WIFI,
-    FORGET_WIFI
+    FORGET_WIFI,
+    SET_TRACE
 };
 
 struct IPC_COMMAND {
     IPC_COMMAND_TYPE type;
     DRIVER_PRESET preset;
+    bool traceEnabled;
     char ssid[33];
     char password[65];
 };
@@ -35,7 +37,8 @@ public:
     static int formatTelemetry(char* outBuf,
                                size_t outCap,
                                uint64_t cpuCostUs,
-                               size_t packetSizeBytes);
+                               size_t packetSizeBytes,
+                               uint64_t packetCount = 1);
 
     static int formatMessage(char* outBuf,
                              size_t outCap,
@@ -109,11 +112,14 @@ public:
     void clearPendingScan() { m_pendingScan.store(false); }
     bool popPendingWifiConnect(char* outSsid, size_t ssidCap, char* outPass, size_t passCap);
     bool popPendingForgetWifi();
+    bool popPendingTraceMode(bool* outEnabled);
 
 private:
     std::atomic<DRIVER_PRESET> m_preset{DRIVER_PRESET::BALANCED};
     std::atomic<bool> m_pendingScan{false};
     std::atomic<bool> m_pendingForget{false};
+    std::atomic<bool> m_traceDirty{false};
+    std::atomic<bool> m_traceEnabled{false};
     std::mutex m_wifiMutex;
     bool m_pendingWifiConnect = false;
     char m_pendingSsid[33]{};

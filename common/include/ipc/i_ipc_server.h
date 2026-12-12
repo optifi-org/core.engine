@@ -31,6 +31,10 @@ public:
         return false;
     }
     virtual bool popPendingForgetWifi() { return false; }
-    virtual bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) = 0;
+    virtual bool popPendingTraceMode(bool* outEnabled) {
+        (void)outEnabled;
+        return false;
+    }
+    virtual bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes, uint64_t packetCount = 1) = 0;
     virtual bool broadcastMessage(const char* msg) = 0;
 };

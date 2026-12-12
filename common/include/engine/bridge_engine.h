@@ -68,15 +68,19 @@ public:
     const BRIDGE_STATS& getStats() const;
 
 private:
-    void startWatchdog();
-    void stopWatchdog();
-    void watchdogLoop();
+    void startControl();
+    void stopControl();
+    void controlLoop();
     void startUsbRx();
     void stopUsbRx();
     void usbRxLoop();
 
+    void runControlTick(std::time_t now);
+    void snapshotStats();
+    void flushHotTelemetry();
     void publishPeriodicStats(std::time_t now);
     void checkHardwareReconnect(std::time_t now);
+    void syncTraceMode();
     void syncPowerPreset();
     void syncScanRequest();
     void syncWifiConfig();
@@ -104,11 +108,25 @@ private:
     OFLOG_WRITER m_oflog;
 
     std::atomic<bool> m_running{false};
+    std::atomic<bool> m_controlRunning{false};
     std::atomic<bool> m_usbRxRunning{false};
+    std::atomic<bool> m_diagTraceEnabled{OPTIFI_DEFAULT_DIAG_TRACE != 0};
     std::atomic<ENGINE_STAGE> m_debugStage{ENGINE_STAGE::STARTUP};
-    std::thread m_watchdogThread;
+    std::thread m_controlThread;
     std::thread m_usbRxThread;
     mutable std::mutex m_statsMutex;
+    std::mutex m_diagMutex;
+
+    // Hot Data-Plane lock-free accumulators (zero mutex / IPC contention per packet)
+    std::atomic<uint64_t> m_hotTxPackets{0};
+    std::atomic<uint64_t> m_hotRxPackets{0};
+    std::atomic<uint64_t> m_hotTxBytes{0};
+    std::atomic<uint64_t> m_hotRxBytes{0};
+    std::atomic<uint64_t> m_hotDroppedPackets{0};
+    std::atomic<uint64_t> m_hotProtoCounts[8]{};
+    std::atomic<uint64_t> m_winPackets{0};
+    std::atomic<uint64_t> m_winBytes{0};
+    std::atomic<uint64_t> m_winLatencyUs{0};
 
     uint8_t m_hwReadBuf[OPTIFI_IO_BUFFER_SIZE]{};
     uint8_t m_usbTxBuf[OPTIFI_IO_BUFFER_SIZE]{};
@@ -119,7 +137,8 @@ private:
     DRIVER_PRESET m_lastPreset = DRIVER_PRESET::BALANCED;
     std::time_t m_lastHwRetry = 0;
     std::time_t m_lastLogTime = 0;
-    BRIDGE_STATS m_stats{};
     std::chrono::steady_clock::time_point m_lastPktEventTime{};
     int m_debugLoopCount = 0;
+
+    BRIDGE_STATS m_stats{};
 };

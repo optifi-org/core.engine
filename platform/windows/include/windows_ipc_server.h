@@ -31,7 +31,8 @@ public:
     void clearPendingScan() override;
     bool popPendingWifiConnect(char* outSsid, size_t ssidCap, char* outPass, size_t passCap) override;
     bool popPendingForgetWifi() override;
-    bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) override;
+    bool popPendingTraceMode(bool* outEnabled) override;
+    bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes, uint64_t packetCount = 1) override;
     bool broadcastMessage(const char* msg) override;
 
 private:

@@ -86,6 +86,13 @@ bool IPC_CODEC::parseCommand(const char* rawCmd, IPC_COMMAND* outCmd) {
         return true;
     }
 
+    const size_t tracePrefixLen = std::strlen(OPTIFI_IPC_CMD_SET_TRACE);
+    if (std::strncmp(rawCmd, OPTIFI_IPC_CMD_SET_TRACE, tracePrefixLen) == 0 && rawCmd[tracePrefixLen] == '|') {
+        outCmd->type = IPC_COMMAND_TYPE::SET_TRACE;
+        outCmd->traceEnabled = (rawCmd[tracePrefixLen + 1] == '1');
+        return true;
+    }
+
     const size_t connPrefixLen = std::strlen(OPTIFI_IPC_CMD_CONNECT_WIFI);
     if (std::strncmp(rawCmd, OPTIFI_IPC_CMD_CONNECT_WIFI, connPrefixLen) == 0 && rawCmd[connPrefixLen] == '|') {
         const char* p1 = rawCmd + connPrefixLen + 1;
@@ -112,16 +119,26 @@ bool IPC_CODEC::parseCommand(const char* rawCmd, IPC_COMMAND* outCmd) {
 int IPC_CODEC::formatTelemetry(char* outBuf,
                                size_t outCap,
                                uint64_t cpuCostUs,
-                               size_t packetSizeBytes) {
+                               size_t packetSizeBytes,
+                               uint64_t packetCount) {
     if (!outBuf || outCap == 0) {
         return -1;
     }
+    if (packetCount <= 1) {
+        return std::snprintf(outBuf,
+                             outCap,
+                             "%s|%zu|%llu\n",
+                             OPTIFI_IPC_PREFIX_TELEMETRY,
+                             packetSizeBytes,
+                             static_cast<unsigned long long>(cpuCostUs));
+    }
     return std::snprintf(outBuf,
                          outCap,
-                         "%s|%zu|%llu\n",
+                         "%s|%zu|%llu|%llu\n",
                          OPTIFI_IPC_PREFIX_TELEMETRY,
                          packetSizeBytes,
-                         static_cast<unsigned long long>(cpuCostUs));
+                         static_cast<unsigned long long>(cpuCostUs),
+                         static_cast<unsigned long long>(packetCount));
 }
 
 int IPC_CODEC::formatMessage(char* outBuf,
@@ -374,8 +391,22 @@ void IPC_COMMAND_MAILBOX::processBuffer(const char* rawBuf, size_t len) {
             std::snprintf(m_pendingSsid, sizeof(m_pendingSsid), "%s", cmd.ssid);
             std::snprintf(m_pendingPass, sizeof(m_pendingPass), "%s", cmd.password);
             m_pendingWifiConnect = true;
+        } else if (cmd.type == IPC_COMMAND_TYPE::SET_TRACE) {
+            OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Command: SET_TRACE=%d", cmd.traceEnabled ? 1 : 0);
+            m_traceEnabled.store(cmd.traceEnabled);
+            m_traceDirty.store(true);
         }
     }
+}
+
+bool IPC_COMMAND_MAILBOX::popPendingTraceMode(bool* outEnabled) {
+    if (!m_traceDirty.exchange(false)) {
+        return false;
+    }
+    if (outEnabled) {
+        *outEnabled = m_traceEnabled.load();
+    }
+    return true;
 }
 
 bool IPC_COMMAND_MAILBOX::popPendingWifiConnect(char* outSsid,

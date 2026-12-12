@@ -65,20 +65,26 @@ constexpr uint8_t OPTIFI_USB_INTERFACE_IDX = 0;
 constexpr unsigned int OPTIFI_USB_SEND_TIMEOUT_MS = 10;
 constexpr unsigned int OPTIFI_USB_READ_TIMEOUT_MS = 15;
 
-// --- Engine Loop & Timing Constants ---
+// --- Hot Data-Plane Loop & Framing Constants ---
 constexpr uint32_t OPTIFI_SESSION_BUFFER_SIZE = 0x100000;
 constexpr int OPTIFI_ADAPTER_READ_BATCH_LIMIT = 32;
 constexpr int OPTIFI_USB_READ_BATCH_LIMIT = 32;
+constexpr int OPTIFI_SLEEP_PERFORMANCE_US = 0;
+constexpr int OPTIFI_SLEEP_BATTERY_US = 1000;
+constexpr int OPTIFI_SLEEP_BALANCED_US = 100;
+constexpr uint32_t OPTIFI_DEFAULT_CREDITS = 32;
+
+// --- Cold Control, Telemetry & Watchdog Plane Constants ---
+constexpr int OPTIFI_CONTROL_LOOP_INTERVAL_MS = 20;
 constexpr int OPTIFI_HW_RECONNECT_INTERVAL_SEC = 5;
 constexpr int OPTIFI_STATS_INTERVAL_SEC = 1;
 constexpr int OPTIFI_WATCHDOG_INTERVAL_SEC = 1;
 constexpr int OPTIFI_DEBUG_LOOP_LOG_LIMIT = 5;
 constexpr uint64_t OPTIFI_DUMMY_CPU_COST_US = 50;
-constexpr uint32_t OPTIFI_DEFAULT_CREDITS = 32;
 
-constexpr int OPTIFI_SLEEP_PERFORMANCE_US = 0;
-constexpr int OPTIFI_SLEEP_BATTERY_US = 1000;
-constexpr int OPTIFI_SLEEP_BALANCED_US = 100;
+#ifndef OPTIFI_DEFAULT_DIAG_TRACE
+#define OPTIFI_DEFAULT_DIAG_TRACE 0
+#endif
 
 // --- Network & Platform Defaults ---
 constexpr char OPTIFI_STATIC_IP[] = OPTIFI_STATIC_IP_OVERRIDE;
@@ -125,6 +131,7 @@ constexpr char OPTIFI_IPC_CMD_SET_BALANCED[] = "SET_BALANCED";
 constexpr char OPTIFI_IPC_CMD_SCAN_WIFI[] = "SCAN_WIFI";
 constexpr char OPTIFI_IPC_CMD_CONNECT_WIFI[] = "CONNECT_WIFI";
 constexpr char OPTIFI_IPC_CMD_FORGET_WIFI[] = "FORGET_WIFI";
+constexpr char OPTIFI_IPC_CMD_SET_TRACE[] = "SET_TRACE";
 
 constexpr char OPTIFI_IPC_PREFIX_TELEMETRY[] = "TELEMETRY";
 constexpr char OPTIFI_IPC_PREFIX_MSG[] = "MSG";

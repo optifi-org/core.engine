@@ -146,10 +146,17 @@ public:
         pendingForgetWifi = false;
         return v;
     }
+    bool popPendingTraceMode(bool* outEnabled) override {
+        if (!pendingTraceDirty) return false;
+        pendingTraceDirty = false;
+        if (outEnabled) *outEnabled = pendingTraceVal;
+        return true;
+    }
 
-    bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) override {
+    bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes, uint64_t packetCount = 1) override {
         OPTIFI_UNUSED(cpuCostUs);
-        OPTIFI_UNUSED(packetSizeBytes);
+        lastTelemetryBytes = packetSizeBytes;
+        lastTelemetryCount = packetCount;
         telemetryCount++;
         return true;
     }
@@ -167,9 +174,13 @@ public:
     bool pendingScan = false;
     bool pendingWifiConnect = false;
     bool pendingForgetWifi = false;
+    bool pendingTraceDirty = false;
+    bool pendingTraceVal = false;
     std::string pendingWifiSsid;
     std::string pendingWifiPass;
     int telemetryCount = 0;
+    size_t lastTelemetryBytes = 0;
+    uint64_t lastTelemetryCount = 0;
     int msgCount = 0;
     std::string lastMsg;
     std::vector<std::string> messages;
@@ -254,9 +265,19 @@ static void test_ipc_codec() {
 
     TEST_CHECK(!IPC_CODEC::parseCommand("UNKNOWN_CMD", &cmd));
 
+    TEST_CHECK(IPC_CODEC::parseCommand("SET_TRACE|1\n", &cmd));
+    TEST_CHECK(cmd.type == IPC_COMMAND_TYPE::SET_TRACE);
+    TEST_CHECK(cmd.traceEnabled);
+
+    TEST_CHECK(IPC_CODEC::parseCommand("SET_TRACE|0\n", &cmd));
+    TEST_CHECK(cmd.type == IPC_COMMAND_TYPE::SET_TRACE);
+    TEST_CHECK(!cmd.traceEnabled);
+
     char buf[256];
     TEST_CHECK(IPC_CODEC::formatTelemetry(buf, sizeof(buf), 50, 128) > 0);
     TEST_CHECK(std::strcmp(buf, "TELEMETRY|128|50\n") == 0);
+    TEST_CHECK(IPC_CODEC::formatTelemetry(buf, sizeof(buf), 25, 1280, 10) > 0);
+    TEST_CHECK(std::strcmp(buf, "TELEMETRY|1280|25|10\n") == 0);
 
     TEST_CHECK(IPC_CODEC::formatBridgeStats(buf, sizeof(buf), 10, 20, 32) > 0);
     TEST_CHECK(std::strcmp(buf, "BRIDGE_STATS|10|20|32") == 0);
@@ -371,7 +392,36 @@ static void test_bridge_engine_step() {
     TEST_CHECK(adapterPtr->rxCount == 1);
     TEST_CHECK(adapterPtr->lastReceivedFromUsbSize == 16);
     TEST_CHECK(adapterPtr->lastReceivedFromUsb[0] == 0xA5);
-    TEST_CHECK(ipcPtr->telemetryCount == 2);
+    // Hot-path packets are batched cleanly into a single windowed IPC telemetry emission
+    TEST_CHECK(ipcPtr->telemetryCount == 1);
+    TEST_CHECK(ipcPtr->lastTelemetryCount == 2);
+    TEST_CHECK(ipcPtr->lastTelemetryBytes == 32);
+    // Toggle on-demand tracing ON -> emits PKT_EVENTs; toggling OFF stops them
+    ipcPtr->messages.clear();
+    ipcPtr->pendingTraceDirty = true;
+    ipcPtr->pendingTraceVal = true;
+    engine.stepOnce();
+    adapterPtr->hasPendingOsPacket = true;
+    adapterPtr->osPacketSize = 16;
+    engine.stepOnce();
+    bool sawPktEventOn = false;
+    for (const auto& m : ipcPtr->messages) {
+        if (m.rfind("PKT_EVENT|", 0) == 0) sawPktEventOn = true;
+    }
+    TEST_CHECK(sawPktEventOn);
+
+    ipcPtr->messages.clear();
+    ipcPtr->pendingTraceDirty = true;
+    ipcPtr->pendingTraceVal = false;
+    engine.stepOnce();
+    adapterPtr->hasPendingOsPacket = true;
+    adapterPtr->osPacketSize = 16;
+    engine.stepOnce();
+    bool sawPktEventOff = false;
+    for (const auto& m : ipcPtr->messages) {
+        if (m.rfind("PKT_EVENT|", 0) == 0) sawPktEventOff = true;
+    }
+    TEST_CHECK(!sawPktEventOff);
 }
 
 static size_t buildRawOptiFrame(uint8_t type, const void* payload, uint16_t len, uint8_t* out, size_t cap) {

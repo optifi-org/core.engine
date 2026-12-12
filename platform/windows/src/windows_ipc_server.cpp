@@ -57,13 +57,17 @@ bool WINDOWS_IPC_SERVER::popPendingForgetWifi() {
     return m_mailbox.popPendingForgetWifi();
 }
 
-bool WINDOWS_IPC_SERVER::broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) {
+bool WINDOWS_IPC_SERVER::popPendingTraceMode(bool* outEnabled) {
+    return m_mailbox.popPendingTraceMode(outEnabled);
+}
+
+bool WINDOWS_IPC_SERVER::broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes, uint64_t packetCount) {
     if (m_pipe == INVALID_HANDLE_VALUE) {
         return false;
     }
 
     char outBuf[OPTIFI_IPC_MSG_BUF_SIZE];
-    const int len = IPC_CODEC::formatTelemetry(outBuf, sizeof(outBuf), cpuCostUs, packetSizeBytes);
+    const int len = IPC_CODEC::formatTelemetry(outBuf, sizeof(outBuf), cpuCostUs, packetSizeBytes, packetCount);
     if (len <= 0) {
         return false;
     }

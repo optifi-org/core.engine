@@ -95,6 +95,9 @@ endif()
 if(OPTIFI_USB_PID_OVERRIDE)
     add_compile_definitions(OPTIFI_USB_PID_OVERRIDE=${OPTIFI_USB_PID_OVERRIDE})
 endif()
+if(DEFINED OPTIFI_DEFAULT_DIAG_TRACE)
+    add_compile_definitions(OPTIFI_DEFAULT_DIAG_TRACE=${OPTIFI_DEFAULT_DIAG_TRACE})
+endif()
 
 # --- Core Static Library ---
 add_library(optifi_core_lib STATIC ${COMMON_LIB_SOURCES} ${PLATFORM_SOURCES})
