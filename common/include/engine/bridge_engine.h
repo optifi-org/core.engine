@@ -96,6 +96,7 @@ private:
 
     uint8_t m_hwReadBuf[OPTIFI_IO_BUFFER_SIZE]{};
     uint8_t m_usbTxBuf[OPTIFI_IO_BUFFER_SIZE]{};
+    char m_lastWifiStatus[OPTIFI_IPC_MSG_BUF_SIZE]{};
 
     DRIVER_PRESET m_lastPreset = DRIVER_PRESET::BALANCED;
     std::time_t m_lastHwRetry = 0;

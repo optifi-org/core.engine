@@ -381,6 +381,13 @@ void BRIDGE_ENGINE::onUsbFrameDecoded(const DECODED_FRAME* frame, void* userData
             : (sizeof(statusBuf) - 1);
         std::memcpy(statusBuf, frame->payload, copyLen);
         statusBuf[copyLen] = '\0';
+        if (std::strncmp(statusBuf, "WIFI_LIST|", 10) == 0) {
+            OPTIFI_LOG_INFO(OPTIFI_TAG_HW, "%s", statusBuf);
+        } else if (std::strncmp(statusBuf, "WIFI_STATUS|", 12) == 0 &&
+                   std::strcmp(self->m_lastWifiStatus, statusBuf) != 0) {
+            std::snprintf(self->m_lastWifiStatus, sizeof(self->m_lastWifiStatus), "%s", statusBuf);
+            OPTIFI_LOG_INFO(OPTIFI_TAG_HW, "%s", statusBuf);
+        }
         self->m_ipcServer->broadcastMessage(statusBuf);
     }
 }
