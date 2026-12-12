@@ -160,7 +160,7 @@ void LINUX_ADAPTER::backupDefaultRoutes() {
 
 void LINUX_ADAPTER::configureInterface() {
     char rawCmd[NET_CMD_BUF_SIZE];
-    char privCmd[NET_CMD_BUF_SIZE];
+    char privCmd[NET_CMD_BUF_SIZE + 16];
 
     // 1. Remove any stale OptiFi routes from an abrupt previous exit
     std::snprintf(rawCmd, sizeof(rawCmd), "ip route del %s dev %s 2>/dev/null || true", OPTIFI_DIAG_ROUTE_IP, m_name);
@@ -229,7 +229,7 @@ void LINUX_ADAPTER::configureInterface() {
 void LINUX_ADAPTER::cleanupNetworkState() {
     OPTIFI_LOG_INFO(OPTIFI_TAG_ADAPTER, "Cleaning up routes and virtual interface %s...", m_name);
     char rawCmd[NET_CMD_BUF_SIZE];
-    char privCmd[NET_CMD_BUF_SIZE];
+    char privCmd[NET_CMD_BUF_SIZE + 16];
 
     std::snprintf(rawCmd, sizeof(rawCmd), "ip route del %s dev %s 2>/dev/null || true", OPTIFI_DIAG_ROUTE_IP, m_name);
     formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
