@@ -56,12 +56,12 @@ constexpr uint8_t OPTIFI_USB_EP_OUT = 0x01;
 constexpr uint8_t OPTIFI_USB_EP_IN = 0x81;
 constexpr uint8_t OPTIFI_USB_INTERFACE_IDX = 0;
 constexpr unsigned int OPTIFI_USB_SEND_TIMEOUT_MS = 10;
-constexpr unsigned int OPTIFI_USB_READ_TIMEOUT_MS = 5;
+constexpr unsigned int OPTIFI_USB_READ_TIMEOUT_MS = 1;
 
 // --- Engine Loop & Timing Constants ---
 constexpr uint32_t OPTIFI_SESSION_BUFFER_SIZE = 0x100000;
-constexpr int OPTIFI_ADAPTER_READ_BATCH_LIMIT = 20;
-constexpr int OPTIFI_USB_READ_BATCH_LIMIT = 20;
+constexpr int OPTIFI_ADAPTER_READ_BATCH_LIMIT = 32;
+constexpr int OPTIFI_USB_READ_BATCH_LIMIT = 32;
 constexpr int OPTIFI_HW_RECONNECT_INTERVAL_SEC = 5;
 constexpr int OPTIFI_STATS_INTERVAL_SEC = 1;
 constexpr int OPTIFI_WATCHDOG_INTERVAL_SEC = 1;
