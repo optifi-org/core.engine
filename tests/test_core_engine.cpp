@@ -453,7 +453,7 @@ static size_t buildRawOptiFrame(uint8_t type, const void* payload, uint16_t len,
 }
 
 static void test_binary_esp_telemetry_and_oflog() {
-    const char* tmpPath = "/tmp/optifi_unit_test.oflog";
+    const char* tmpPath = "optifi_unit_test.oflog";
     std::remove(tmpPath);
 
     auto adapter = std::make_unique<FAKE_ADAPTER>();
