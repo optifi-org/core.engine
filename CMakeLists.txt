@@ -64,19 +64,36 @@ if(NOT OPTIFI_WINDOWS)
     pkg_check_modules(LIBUSB REQUIRED libusb-1.0)
     set(LIBUSB_INC ${LIBUSB_INCLUDE_DIRS})
 else()
-    find_package(PkgConfig)
+    set(LIBUSB_INC "")
+    set(LIBUSB_LIB_DIRS "")
+    find_package(PkgConfig QUIET)
     if(PKG_CONFIG_FOUND)
-        pkg_check_modules(LIBUSB libusb-1.0)
+        pkg_check_modules(LIBUSB QUIET libusb-1.0)
     endif()
 
     if(LIBUSB_FOUND)
-        set(LIBUSB_INC ${LIBUSB_INCLUDE_DIRS})
-    else()
-        find_path(LIBUSB_INCLUDE_DIR NAMES libusb-1.0/libusb.h libusb.h)
-        if(LIBUSB_INCLUDE_DIR)
-            set(LIBUSB_INC ${LIBUSB_INCLUDE_DIR})
-        endif()
+        foreach(dir IN LISTS LIBUSB_INCLUDE_DIRS)
+            list(APPEND LIBUSB_INC "${dir}")
+            get_filename_component(parent_dir "${dir}" DIRECTORY)
+            list(APPEND LIBUSB_INC "${parent_dir}")
+        endforeach()
+        set(LIBUSB_LIB_DIRS ${LIBUSB_LIBRARY_DIRS})
     endif()
+
+    find_path(LIBUSB_INCLUDE_DIR
+        NAMES libusb-1.0/libusb.h libusb.h
+        HINTS ENV MINGW_PREFIX
+        PATH_SUFFIXES include include/libusb-1.0
+    )
+    if(LIBUSB_INCLUDE_DIR)
+        list(APPEND LIBUSB_INC "${LIBUSB_INCLUDE_DIR}")
+    endif()
+
+    find_library(LIBUSB_LIBRARY
+        NAMES usb-1.0 libusb-1.0
+        HINTS ENV MINGW_PREFIX ${LIBUSB_LIB_DIRS}
+        PATH_SUFFIXES lib bin
+    )
 endif()
 
 # --- Optional Build-Time Overrides (injected by infra/forge) ---
@@ -115,7 +132,14 @@ else()
 endif()
 
 if(OPTIFI_WINDOWS)
-    target_link_libraries(optifi_core_lib PUBLIC usb-1.0 ws2_32)
+    if(LIBUSB_LIBRARY)
+        target_link_libraries(optifi_core_lib PUBLIC "${LIBUSB_LIBRARY}" ws2_32)
+    else()
+        if(LIBUSB_LIB_DIRS)
+            target_link_directories(optifi_core_lib PUBLIC ${LIBUSB_LIB_DIRS})
+        endif()
+        target_link_libraries(optifi_core_lib PUBLIC usb-1.0 ws2_32)
+    endif()
 else()
     target_link_libraries(optifi_core_lib PUBLIC ${LIBUSB_LIBRARIES} Threads::Threads)
 endif()
@@ -123,6 +147,9 @@ endif()
 # --- Standalone Zero-Dependency ESP32-S3 ROM Flasher Library ---
 add_library(optifi_flash_lib STATIC common/src/flash/esp_rom_flasher.cpp)
 target_include_directories(optifi_flash_lib PUBLIC common/include)
+if(OPTIFI_WINDOWS)
+    target_link_libraries(optifi_flash_lib PUBLIC advapi32)
+endif()
 if(MSVC)
     target_compile_options(optifi_flash_lib PRIVATE /W4)
 else()
