@@ -18,7 +18,8 @@
 
 static constexpr char TUN_DEVICE_PATH[] = "/dev/net/tun";
 static constexpr char SAVED_ROUTES_BACKUP_PATH[] = "/tmp/optifi_saved_routes.bak";
-static constexpr size_t NET_CMD_BUF_SIZE = 320;
+static constexpr char SAVED_RESOLV_BACKUP_PATH[] = "/tmp/optifi_resolv.bak";
+static constexpr size_t NET_CMD_BUF_SIZE = 512;
 static constexpr int TAP_POLL_TIMEOUT_MS = 1;
 static constexpr int DEFAULT_ROUTE_METRIC = 100;
 
@@ -161,48 +162,61 @@ void LINUX_ADAPTER::backupDefaultRoutes() {
 void LINUX_ADAPTER::configureInterface() {
     char rawCmd[NET_CMD_BUF_SIZE];
     char privCmd[NET_CMD_BUF_SIZE + 16];
+    auto execPriv = [&](const char* cmd) {
+        formatPrivilegedCmd(privCmd, sizeof(privCmd), cmd);
+        runNetCommand(privCmd);
+    };
 
     // 1. Remove any stale OptiFi routes from an abrupt previous exit
     std::snprintf(rawCmd, sizeof(rawCmd), "ip route del %s dev %s 2>/dev/null || true", OPTIFI_DIAG_ROUTE_IP, m_name);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
 
     std::snprintf(rawCmd, sizeof(rawCmd), "ip route del default dev %s 2>/dev/null || true", m_name);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
 
     // 2. Clean and bring interface UP
     std::snprintf(rawCmd, sizeof(rawCmd), "ip addr flush dev %s", m_name);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
 
     std::snprintf(rawCmd, sizeof(rawCmd), "ip link set %s up", m_name);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
 
-    // 3. Set MTU and MAC
+    // 3. Set MTU, MAC, IPv4-only sysctl on TAP, and anti-bufferbloat queue depth
     std::snprintf(rawCmd, sizeof(rawCmd), "ip link set dev %s mtu %d", m_name, OPTIFI_ADAPTER_MTU);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
 
     std::snprintf(rawCmd, sizeof(rawCmd), "ip link set dev %s address %s", m_name, OPTIFI_HOST_MAC_STR);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
 
-    // 4. Set IP address with proper broadcast
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip link set dev %s txqueuelen %d 2>/dev/null || true", m_name, OPTIFI_TAP_TXQUEUELEN);
+    execPriv(rawCmd);
+
+    std::snprintf(rawCmd, sizeof(rawCmd), "sysctl -w net.ipv6.conf.%s.disable_ipv6=1 >/dev/null 2>&1 || true", m_name);
+    execPriv(rawCmd);
+
+    std::snprintf(rawCmd, sizeof(rawCmd), "tc qdisc replace dev %s root fq_codel 2>/dev/null || true", m_name);
+    execPriv(rawCmd);
+
+    // 4. Set IP address with proper broadcast and static permanent ARP neighbor for ESP32 gateway
     std::snprintf(rawCmd,
                   sizeof(rawCmd),
                   "ip addr add %s/%d brd + dev %s",
                   OPTIFI_STATIC_IP,
                   OPTIFI_PREFIX_LEN,
                   m_name);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
+
+    std::snprintf(rawCmd,
+                  sizeof(rawCmd),
+                  "ip neigh replace %s lladdr %s dev %s nud permanent 2>/dev/null || true",
+                  OPTIFI_GATEWAY_IP,
+                  OPTIFI_USB_MAC_STR,
+                  m_name);
+    execPriv(rawCmd);
 
     // 5. Disable checksum offloading
     std::snprintf(rawCmd, sizeof(rawCmd), "ethtool -K %s tx off 2>/dev/null || true", m_name);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
 
     // 6. Add (do NOT replace!) lower-metric default route so NetworkManager wlan0/eth0 default route stays intact
     std::snprintf(rawCmd,
@@ -211,8 +225,7 @@ void LINUX_ADAPTER::configureInterface() {
                   OPTIFI_GATEWAY_IP,
                   m_name,
                   DEFAULT_ROUTE_METRIC);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
 
     std::snprintf(rawCmd,
                   sizeof(rawCmd),
@@ -220,8 +233,36 @@ void LINUX_ADAPTER::configureInterface() {
                   OPTIFI_DIAG_ROUTE_IP,
                   OPTIFI_GATEWAY_IP,
                   m_name);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
+
+    // 7. Daily-driver DNS: use systemd-resolved per-link DNS when active, else back up /etc/resolv.conf
+    const bool hasSystemdResolved =
+        (std::system("command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-resolved") == 0);
+    if (hasSystemdResolved) {
+        std::snprintf(rawCmd,
+                      sizeof(rawCmd),
+                      "resolvectl dns %s %s %s >/dev/null 2>&1 || true",
+                      m_name,
+                      OPTIFI_DNS_PRIMARY,
+                      OPTIFI_DNS_SECONDARY);
+        execPriv(rawCmd);
+        std::snprintf(rawCmd, sizeof(rawCmd), "resolvectl domain %s ~. >/dev/null 2>&1 || true", m_name);
+        execPriv(rawCmd);
+    } else {
+        std::snprintf(
+            rawCmd,
+            sizeof(rawCmd),
+            "sh -c '[ ! -L /etc/resolv.conf ] && "
+            "{ [ -e %s ] || cp -a /etc/resolv.conf %s 2>/dev/null || : > %s; } && "
+            "printf \"# OptiFi daily-driver DNS\\nnameserver %s\\nnameserver %s\\n\" > /etc/resolv.conf' "
+            "2>/dev/null || true",
+            SAVED_RESOLV_BACKUP_PATH,
+            SAVED_RESOLV_BACKUP_PATH,
+            SAVED_RESOLV_BACKUP_PATH,
+            OPTIFI_DNS_PRIMARY,
+            OPTIFI_DNS_SECONDARY);
+        execPriv(rawCmd);
+    }
 
     m_networkConfigured = true;
 }
@@ -230,22 +271,38 @@ void LINUX_ADAPTER::cleanupNetworkState() {
     OPTIFI_LOG_INFO(OPTIFI_TAG_ADAPTER, "Cleaning up routes and virtual interface %s...", m_name);
     char rawCmd[NET_CMD_BUF_SIZE];
     char privCmd[NET_CMD_BUF_SIZE + 16];
+    auto execPriv = [&](const char* cmd) {
+        formatPrivilegedCmd(privCmd, sizeof(privCmd), cmd);
+        runNetCommand(privCmd);
+    };
 
     std::snprintf(rawCmd, sizeof(rawCmd), "ip route del %s dev %s 2>/dev/null || true", OPTIFI_DIAG_ROUTE_IP, m_name);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
 
     std::snprintf(rawCmd, sizeof(rawCmd), "ip route del default dev %s 2>/dev/null || true", m_name);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
+
+    std::snprintf(rawCmd, sizeof(rawCmd), "ip neigh del %s dev %s 2>/dev/null || true", OPTIFI_GATEWAY_IP, m_name);
+    execPriv(rawCmd);
+
+    std::snprintf(rawCmd, sizeof(rawCmd), "resolvectl revert %s >/dev/null 2>&1 || true", m_name);
+    execPriv(rawCmd);
+
+    std::snprintf(
+        rawCmd,
+        sizeof(rawCmd),
+        "sh -c '[ -f %s ] && [ ! -L /etc/resolv.conf ] && cp -a %s /etc/resolv.conf 2>/dev/null || true; "
+        "rm -f %s' 2>/dev/null || true",
+        SAVED_RESOLV_BACKUP_PATH,
+        SAVED_RESOLV_BACKUP_PATH,
+        SAVED_RESOLV_BACKUP_PATH);
+    execPriv(rawCmd);
 
     std::snprintf(rawCmd, sizeof(rawCmd), "ip addr flush dev %s 2>/dev/null || true", m_name);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
 
     std::snprintf(rawCmd, sizeof(rawCmd), "ip link set dev %s down 2>/dev/null || true", m_name);
-    formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-    runNetCommand(privCmd);
+    execPriv(rawCmd);
 
     // Ensure at least one non-OptiFi default route remains active; restore backed-up routes if missing
     bool hasDefaultRoute = false;
@@ -267,8 +324,7 @@ void LINUX_ADAPTER::cleanupNetworkState() {
         OPTIFI_LOG_INFO(OPTIFI_TAG_ADAPTER, "Restoring pre-existing host default route(s)...");
         for (size_t i = 0; i < m_savedRouteCount; i++) {
             std::snprintf(rawCmd, sizeof(rawCmd), "ip route replace %s 2>/dev/null || true", m_savedDefaultRoutes[i]);
-            formatPrivilegedCmd(privCmd, sizeof(privCmd), rawCmd);
-            runNetCommand(privCmd);
+            execPriv(rawCmd);
         }
     }
 

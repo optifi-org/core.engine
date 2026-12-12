@@ -83,9 +83,13 @@ constexpr char OPTIFI_GATEWAY_IP[] = OPTIFI_GATEWAY_IP_OVERRIDE;
 constexpr char OPTIFI_SUBNET_MASK[] = "255.255.255.0";
 constexpr int OPTIFI_PREFIX_LEN = 24;
 constexpr int OPTIFI_ADAPTER_MTU = 1500;
+constexpr int OPTIFI_TAP_TXQUEUELEN = 64;
 constexpr char OPTIFI_DIAG_ROUTE_IP[] = "8.8.8.8/32";
+constexpr char OPTIFI_DNS_PRIMARY[] = "1.1.1.1";
+constexpr char OPTIFI_DNS_SECONDARY[] = "8.8.8.8";
 constexpr char OPTIFI_DNS_SERVERS[] = "1.1.1.1,8.8.8.8";
 constexpr char OPTIFI_HOST_MAC_STR[] = "02:00:00:13:37:00";
+constexpr char OPTIFI_USB_MAC_STR[] = "02:00:00:13:37:01";
 
 constexpr uint8_t OPTIFI_HOST_MAC[OPTIFI_MAC_ADDR_LEN] = {0x02, 0x00, 0x00, 0x13, 0x37, 0x00};
 constexpr uint8_t OPTIFI_USB_MAC[OPTIFI_MAC_ADDR_LEN] = {0x02, 0x00, 0x00, 0x13, 0x37, 0x01};
