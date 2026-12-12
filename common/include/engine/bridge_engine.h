@@ -79,6 +79,7 @@ private:
     void checkHardwareReconnect(std::time_t now);
     void syncPowerPreset();
     void syncScanRequest();
+    void syncWifiConfig();
     void recordPacketMetrics(uint8_t directionByte,
                              const char* direction,
                              const PACKET_SUMMARY& summary,

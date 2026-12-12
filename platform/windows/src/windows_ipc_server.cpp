@@ -38,15 +38,23 @@ void WINDOWS_IPC_SERVER::stopListening() {
 }
 
 DRIVER_PRESET WINDOWS_IPC_SERVER::getCurrentPreset() const {
-    return m_preset.load();
+    return m_mailbox.getCurrentPreset();
 }
 
 bool WINDOWS_IPC_SERVER::hasPendingScan() {
-    return m_pendingScan.load();
+    return m_mailbox.hasPendingScan();
 }
 
 void WINDOWS_IPC_SERVER::clearPendingScan() {
-    m_pendingScan.store(false);
+    m_mailbox.clearPendingScan();
+}
+
+bool WINDOWS_IPC_SERVER::popPendingWifiConnect(char* outSsid, size_t ssidCap, char* outPass, size_t passCap) {
+    return m_mailbox.popPendingWifiConnect(outSsid, ssidCap, outPass, passCap);
+}
+
+bool WINDOWS_IPC_SERVER::popPendingForgetWifi() {
+    return m_mailbox.popPendingForgetWifi();
 }
 
 bool WINDOWS_IPC_SERVER::broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) {
@@ -126,14 +134,7 @@ void WINDOWS_IPC_SERVER::handleClient() {
         DWORD bytesRead = 0;
         if (ReadFile(m_pipe, buf, sizeof(buf) - 1, &bytesRead, nullptr) && bytesRead > 0) {
             buf[bytesRead] = '\0';
-            IPC_COMMAND cmd{};
-            if (IPC_CODEC::parseCommand(buf, &cmd)) {
-                if (cmd.type == IPC_COMMAND_TYPE::SET_PRESET) {
-                    m_preset.store(cmd.preset);
-                } else if (cmd.type == IPC_COMMAND_TYPE::SCAN_WIFI) {
-                    m_pendingScan.store(true);
-                }
-            }
+            m_mailbox.processBuffer(buf, static_cast<size_t>(bytesRead));
         } else {
             break;
         }

@@ -17,7 +17,9 @@ enum class PACKET_TYPE : uint8_t {
     CREDIT = OPTIFI_PKT_CREDIT,
     LOG_BIN = OPTIFI_PKT_LOG_BIN,
     WIFI_BIN = OPTIFI_PKT_WIFI_BIN,
-    SYS_BIN = OPTIFI_PKT_SYS_BIN
+    SYS_BIN = OPTIFI_PKT_SYS_BIN,
+    WIFI_CFG = OPTIFI_PKT_WIFI_CFG,
+    SCAN_BIN = OPTIFI_PKT_SCAN_BIN
 };
 
 #pragma pack(push, 1)
@@ -43,21 +45,56 @@ struct OPTIFI_BIN_WIFI_STATUS {
 struct OPTIFI_BIN_SYS_STATS {
     uint32_t intFree;
     uint32_t intTotal;
+    uint32_t intMinFree;
+    uint32_t intLargestBlk;
+    uint32_t dmaFree;
     uint32_t psramFree;
     uint32_t psramTotal;
+    uint32_t psramMinFree;
     uint32_t appBytes;
     uint32_t partBytes;
     uint32_t flashBytes;
+    uint32_t uptimeMs;
+    uint16_t cpuMhz;
+    uint16_t urxStackHwm;
+    uint16_t utxStackHwm;
+    uint16_t mainStackHwm;
+    uint16_t usbPoolFree;
+    uint16_t usbPoolTotal;
+    uint16_t natActive;
+    uint16_t poolDrops;
+    uint8_t powerMode;
+    uint8_t wifiChannel;
+    uint8_t credSource;
+    uint8_t reserved;
+};
+
+struct OPTIFI_BIN_WIFI_CFG {
+    char ssid[33];
+    char password[65];
+    uint8_t saveNvs;
+    uint8_t reserved[3];
+};
+
+struct OPTIFI_BIN_SCAN_ENTRY {
+    int8_t rssi;
+    uint8_t channel;
+    uint8_t authmode;
+    uint8_t ssidLen;
+    char ssid[33];
 };
 #pragma pack(pop)
 
 static_assert(sizeof(OPTIFI_BIN_LOG_RECORD) == 20, "OPTIFI_BIN_LOG_RECORD must be 20 bytes");
 static_assert(sizeof(OPTIFI_BIN_WIFI_STATUS) == 52, "OPTIFI_BIN_WIFI_STATUS must be 52 bytes");
-static_assert(sizeof(OPTIFI_BIN_SYS_STATS) == 28, "OPTIFI_BIN_SYS_STATS must be 28 bytes");
+static_assert(sizeof(OPTIFI_BIN_SYS_STATS) == 68, "OPTIFI_BIN_SYS_STATS must be 68 bytes");
+static_assert(sizeof(OPTIFI_BIN_WIFI_CFG) == 102, "OPTIFI_BIN_WIFI_CFG must be 102 bytes");
+static_assert(sizeof(OPTIFI_BIN_SCAN_ENTRY) == 37, "OPTIFI_BIN_SCAN_ENTRY must be 37 bytes");
 
 enum class CONTROL_OPCODE : uint8_t {
     SCAN_WIFI = OPTIFI_CTRL_SCAN,
-    SET_MODE = OPTIFI_CTRL_SET_MODE
+    SET_MODE = OPTIFI_CTRL_SET_MODE,
+    FORGET_WIFI = OPTIFI_CTRL_FORGET_WIFI
 };
 
 enum class RX_STATE : uint8_t {
@@ -82,6 +119,12 @@ using FRAME_CALLBACK_FN = void (*)(const DECODED_FRAME* frame, void* userData);
 class OPTI_FRAME_CODEC {
 public:
     OPTI_FRAME_CODEC() = default;
+
+    size_t encodePacket(PACKET_TYPE type,
+                        const uint8_t* payload,
+                        uint16_t length,
+                        uint8_t* outBuf,
+                        size_t outCapacity) const;
 
     size_t encodeDataFrame(const uint8_t* payload,
                            uint16_t length,

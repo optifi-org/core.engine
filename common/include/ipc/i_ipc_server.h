@@ -23,6 +23,14 @@ public:
     virtual DRIVER_PRESET getCurrentPreset() const = 0;
     virtual bool hasPendingScan() = 0;
     virtual void clearPendingScan() = 0;
+    virtual bool popPendingWifiConnect(char* outSsid, size_t ssidCap, char* outPass, size_t passCap) {
+        (void)outSsid;
+        (void)ssidCap;
+        (void)outPass;
+        (void)passCap;
+        return false;
+    }
+    virtual bool popPendingForgetWifi() { return false; }
     virtual bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) = 0;
     virtual bool broadcastMessage(const char* msg) = 0;
 };

@@ -123,7 +123,7 @@ public:
     uint8_t lastTxData[256]{};
 
     bool hasPendingUsbChunk = false;
-    uint8_t pendingUsbChunk[256]{};
+    uint8_t pendingUsbChunk[512]{};
     uint32_t pendingUsbSize = 0;
 };
 
@@ -134,6 +134,18 @@ public:
     DRIVER_PRESET getCurrentPreset() const override { return preset; }
     bool hasPendingScan() override { return pendingScan; }
     void clearPendingScan() override { pendingScan = false; }
+    bool popPendingWifiConnect(char* outSsid, size_t ssidCap, char* outPass, size_t passCap) override {
+        if (!pendingWifiConnect) return false;
+        std::snprintf(outSsid, ssidCap, "%s", pendingWifiSsid.c_str());
+        std::snprintf(outPass, passCap, "%s", pendingWifiPass.c_str());
+        pendingWifiConnect = false;
+        return true;
+    }
+    bool popPendingForgetWifi() override {
+        const bool v = pendingForgetWifi;
+        pendingForgetWifi = false;
+        return v;
+    }
 
     bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) override {
         OPTIFI_UNUSED(cpuCostUs);
@@ -153,6 +165,10 @@ public:
 
     DRIVER_PRESET preset = DRIVER_PRESET::BALANCED;
     bool pendingScan = false;
+    bool pendingWifiConnect = false;
+    bool pendingForgetWifi = false;
+    std::string pendingWifiSsid;
+    std::string pendingWifiPass;
     int telemetryCount = 0;
     int msgCount = 0;
     std::string lastMsg;
@@ -221,9 +237,24 @@ static void test_ipc_codec() {
     TEST_CHECK(IPC_CODEC::parseCommand("SCAN_WIFI", &cmd));
     TEST_CHECK(cmd.type == IPC_COMMAND_TYPE::SCAN_WIFI);
 
+    TEST_CHECK(IPC_CODEC::parseCommand("FORGET_WIFI\n", &cmd));
+    TEST_CHECK(cmd.type == IPC_COMMAND_TYPE::FORGET_WIFI);
+
+    // "Lab WiFi" = 4c61622057694669, "p|a\ns" = 707c610a73
+    TEST_CHECK(IPC_CODEC::parseCommand("CONNECT_WIFI|4c61622057694669|707c610a73\n", &cmd));
+    TEST_CHECK(cmd.type == IPC_COMMAND_TYPE::CONNECT_WIFI);
+    TEST_CHECK(std::strcmp(cmd.ssid, "Lab WiFi") == 0);
+    TEST_CHECK(std::strcmp(cmd.password, "p|a\ns") == 0);
+
+    // Open Wi-Fi (empty passphrase hex)
+    TEST_CHECK(IPC_CODEC::parseCommand("CONNECT_WIFI|4f70656e|\n", &cmd));
+    TEST_CHECK(cmd.type == IPC_COMMAND_TYPE::CONNECT_WIFI);
+    TEST_CHECK(std::strcmp(cmd.ssid, "Open") == 0);
+    TEST_CHECK(cmd.password[0] == '\0');
+
     TEST_CHECK(!IPC_CODEC::parseCommand("UNKNOWN_CMD", &cmd));
 
-    char buf[128];
+    char buf[256];
     TEST_CHECK(IPC_CODEC::formatTelemetry(buf, sizeof(buf), 50, 128) > 0);
     TEST_CHECK(std::strcmp(buf, "TELEMETRY|128|50\n") == 0);
 
@@ -240,8 +271,22 @@ static void test_ipc_codec() {
     TEST_CHECK(IPC_CODEC::formatWifiStatus(buf, sizeof(buf), true, "OptiNet", ip, -61, 0, 120, 95) > 0);
     TEST_CHECK(std::strcmp(buf, "WIFI_STATUS|1|OptiNet|192.168.88.2|-61|0|120|95") == 0);
 
-    TEST_CHECK(IPC_CODEC::formatEspSys(buf, sizeof(buf), 1000, 2000, 3000, 4000, 500, 600, 700) > 0);
-    TEST_CHECK(std::strcmp(buf, "ESP_SYS|1000|2000|3000|4000|500|600|700") == 0);
+    OPTIFI_BIN_SYS_STATS sysSample{};
+    sysSample.intFree = 1000; sysSample.intTotal = 2000;
+    sysSample.psramFree = 3000; sysSample.psramTotal = 4000;
+    sysSample.appBytes = 500; sysSample.partBytes = 600; sysSample.flashBytes = 700;
+    sysSample.cpuMhz = 240; sysSample.usbPoolFree = 90; sysSample.usbPoolTotal = 96;
+    TEST_CHECK(IPC_CODEC::formatEspSys(buf, sizeof(buf), sysSample) > 0);
+    TEST_CHECK(std::strncmp(buf, "ESP_SYS|1000|2000|3000|4000|500|600|700|", 40) == 0);
+
+    OPTIFI_BIN_SCAN_ENTRY ap{};
+    ap.rssi = -52;
+    ap.channel = 6;
+    ap.authmode = 3;
+    ap.ssidLen = 3;
+    std::snprintf(ap.ssid, sizeof(ap.ssid), "Opt");
+    TEST_CHECK(IPC_CODEC::formatWifiScan(buf, sizeof(buf), &ap, 1) > 0);
+    TEST_CHECK(std::strcmp(buf, "WIFI_SCAN|1|-52,6,3,4f7074") == 0);
 }
 
 static void test_packet_processor() {
@@ -366,8 +411,14 @@ static void test_binary_esp_telemetry_and_oflog() {
 
         OPTIFI_BIN_SYS_STATS sys{};
         sys.intFree = 180000; sys.intTotal = 340000;
-        sys.psramFree = 8000000; sys.psramTotal = 8388608;
+        sys.intMinFree = 150000; sys.intLargestBlk = 110000; sys.dmaFree = 140000;
+        sys.psramFree = 8000000; sys.psramTotal = 8388608; sys.psramMinFree = 7900000;
         sys.appBytes = 790000; sys.partBytes = 1048576; sys.flashBytes = 8388608;
+        sys.uptimeMs = 12345; sys.cpuMhz = 240;
+        sys.urxStackHwm = 2800; sys.utxStackHwm = 2600; sys.mainStackHwm = 4100;
+        sys.usbPoolFree = 94; sys.usbPoolTotal = 96;
+        sys.natActive = 5; sys.poolDrops = 0;
+        sys.powerMode = 0; sys.wifiChannel = 6; sys.credSource = 2;
 
         OPTIFI_BIN_LOG_RECORD espLog{};
         espLog.tsMs = 1234;
@@ -376,26 +427,49 @@ static void test_binary_esp_telemetry_and_oflog() {
         espLog.tagId = OPTIFI_LOG_TAG_USB;
         espLog.args[0] = 0;
 
+        uint8_t scanPayload[2 + sizeof(OPTIFI_BIN_SCAN_ENTRY)]{};
+        scanPayload[0] = 1;
+        OPTIFI_BIN_SCAN_ENTRY ap{};
+        ap.rssi = -54; ap.channel = 11; ap.authmode = 3; ap.ssidLen = 5;
+        std::snprintf(ap.ssid, sizeof(ap.ssid), "DynAP");
+        std::memcpy(scanPayload + 2, &ap, sizeof(ap));
+
+        uint8_t usbChunk[512]{};
         size_t pos = 0;
         pos += buildRawOptiFrame(OPTIFI_PKT_WIFI_BIN, &wifi, sizeof(wifi),
-                                 hwPtr->pendingUsbChunk + pos, sizeof(hwPtr->pendingUsbChunk) - pos);
+                                 usbChunk + pos, sizeof(usbChunk) - pos);
         pos += buildRawOptiFrame(OPTIFI_PKT_SYS_BIN, &sys, sizeof(sys),
-                                 hwPtr->pendingUsbChunk + pos, sizeof(hwPtr->pendingUsbChunk) - pos);
+                                 usbChunk + pos, sizeof(usbChunk) - pos);
         pos += buildRawOptiFrame(OPTIFI_PKT_LOG_BIN, &espLog, sizeof(espLog),
-                                 hwPtr->pendingUsbChunk + pos, sizeof(hwPtr->pendingUsbChunk) - pos);
+                                 usbChunk + pos, sizeof(usbChunk) - pos);
+        pos += buildRawOptiFrame(OPTIFI_PKT_SCAN_BIN, scanPayload, sizeof(scanPayload),
+                                 usbChunk + pos, sizeof(usbChunk) - pos);
+        TEST_CHECK(pos <= sizeof(hwPtr->pendingUsbChunk));
+        std::memcpy(hwPtr->pendingUsbChunk, usbChunk, pos);
         hwPtr->pendingUsbSize = static_cast<uint32_t>(pos);
         hwPtr->hasPendingUsbChunk = true;
 
+        ipcPtr->pendingWifiConnect = true;
+        ipcPtr->pendingWifiSsid = "DynAP";
+        ipcPtr->pendingWifiPass = "Secret123";
         engine.stepOnce();
 
         bool sawWifi = false;
         bool sawSys = false;
+        bool sawScan = false;
         for (const auto& m : ipcPtr->messages) {
             if (m == "WIFI_STATUS|1|LabAP|192.168.1.44|-59|0|42|84") sawWifi = true;
-            if (m == "ESP_SYS|180000|340000|8000000|8388608|790000|1048576|8388608") sawSys = true;
+            if (m.rfind("ESP_SYS|180000|340000|8000000|8388608|790000|1048576|8388608|150000|110000|140000|7900000|12345|240|2800|2600|4100|94|96|5|0|0|6|2", 0) == 0) {
+                sawSys = true;
+            }
+            if (m == "WIFI_SCAN|1|-54,11,3,44796e4150") sawScan = true;
         }
         TEST_CHECK(sawWifi);
         TEST_CHECK(sawSys);
+        TEST_CHECK(sawScan);
+        TEST_CHECK(hwPtr->txCount >= 1);
+        TEST_CHECK(hwPtr->lastTxSize == OPTIFI_HEADER_SIZE + sizeof(OPTIFI_BIN_WIFI_CFG));
+        TEST_CHECK(hwPtr->lastTxData[4] == OPTIFI_PKT_WIFI_CFG);
     }
 
     FILE* f = std::fopen(tmpPath, "rb");

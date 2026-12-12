@@ -6,13 +6,60 @@
 
 #include "ipc/ipc_protocol.h"
 #include "config/engine_constants.h"
+#include "config/optifi_macros.h"
 #include <cstdio>
 #include <cstring>
+
+static int hexNibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+static bool decodeHexBounded(const char* hex, size_t hexLen, char* out, size_t outCap) {
+    if (!out || outCap == 0) {
+        return false;
+    }
+    out[0] = '\0';
+    if (!hex || hexLen == 0) {
+        return true;
+    }
+    if ((hexLen & 1U) != 0 || (hexLen / 2U) >= outCap) {
+        return false;
+    }
+    for (size_t i = 0; i < hexLen; i += 2) {
+        const int hi = hexNibble(hex[i]);
+        const int lo = hexNibble(hex[i + 1]);
+        if (hi < 0 || lo < 0) {
+            out[0] = '\0';
+            return false;
+        }
+        out[i / 2] = static_cast<char>((hi << 4) | lo);
+    }
+    out[hexLen / 2] = '\0';
+    return true;
+}
+
+static size_t appendHex(char* dst, size_t cap, const char* src, size_t srcLen) {
+    static constexpr char HEX[] = "0123456789abcdef";
+    size_t pos = 0;
+    for (size_t i = 0; i < srcLen && (pos + 2) < cap; i++) {
+        const uint8_t b = static_cast<uint8_t>(src[i]);
+        dst[pos++] = HEX[(b >> 4) & 0x0F];
+        dst[pos++] = HEX[b & 0x0F];
+    }
+    if (cap > 0) {
+        dst[pos] = '\0';
+    }
+    return pos;
+}
 
 bool IPC_CODEC::parseCommand(const char* rawCmd, IPC_COMMAND* outCmd) {
     if (!rawCmd || !outCmd) {
         return false;
     }
+    std::memset(outCmd, 0, sizeof(*outCmd));
 
     if (std::strstr(rawCmd, OPTIFI_IPC_CMD_SET_BATTERY) != nullptr) {
         outCmd->type = IPC_COMMAND_TYPE::SET_PRESET;
@@ -33,6 +80,29 @@ bool IPC_CODEC::parseCommand(const char* rawCmd, IPC_COMMAND* outCmd) {
         outCmd->type = IPC_COMMAND_TYPE::SCAN_WIFI;
         outCmd->preset = DRIVER_PRESET::BALANCED;
         return true;
+    }
+    if (std::strstr(rawCmd, OPTIFI_IPC_CMD_FORGET_WIFI) != nullptr) {
+        outCmd->type = IPC_COMMAND_TYPE::FORGET_WIFI;
+        return true;
+    }
+
+    const size_t connPrefixLen = std::strlen(OPTIFI_IPC_CMD_CONNECT_WIFI);
+    if (std::strncmp(rawCmd, OPTIFI_IPC_CMD_CONNECT_WIFI, connPrefixLen) == 0 && rawCmd[connPrefixLen] == '|') {
+        const char* p1 = rawCmd + connPrefixLen + 1;
+        const char* sep = std::strchr(p1, '|');
+        if (sep != nullptr) {
+            const char* p2 = sep + 1;
+            size_t passHexLen = 0;
+            while (p2[passHexLen] != '\0' && p2[passHexLen] != '\r' && p2[passHexLen] != '\n') {
+                passHexLen++;
+            }
+            if (decodeHexBounded(p1, static_cast<size_t>(sep - p1), outCmd->ssid, sizeof(outCmd->ssid)) &&
+                outCmd->ssid[0] != '\0' &&
+                decodeHexBounded(p2, passHexLen, outCmd->password, sizeof(outCmd->password))) {
+                outCmd->type = IPC_COMMAND_TYPE::CONNECT_WIFI;
+                return true;
+            }
+        }
     }
 
     outCmd->type = IPC_COMMAND_TYPE::NONE;
@@ -180,6 +250,71 @@ int IPC_CODEC::formatWifiStatus(char* outBuf,
                          static_cast<unsigned long>(fwTx));
 }
 
+int IPC_CODEC::formatWifiScan(char* outBuf,
+                              size_t outCap,
+                              const OPTIFI_BIN_SCAN_ENTRY* entries,
+                              uint8_t count) {
+    if (!outBuf || outCap == 0) {
+        return -1;
+    }
+    int pos = std::snprintf(outBuf, outCap, "%s|%u|", OPTIFI_IPC_PREFIX_WIFI_SCAN, static_cast<unsigned int>(count));
+    if (pos < 0 || static_cast<size_t>(pos) >= outCap) {
+        return -1;
+    }
+    for (uint8_t i = 0; i < count && entries != nullptr; i++) {
+        char ssidHex[68];
+        const size_t slen = entries[i].ssidLen <= 32 ? entries[i].ssidLen : 32;
+        appendHex(ssidHex, sizeof(ssidHex), entries[i].ssid, slen);
+        const int n = std::snprintf(
+            outBuf + pos,
+            outCap - static_cast<size_t>(pos),
+            "%s%d,%u,%u,%s",
+            i > 0 ? ";" : "",
+            static_cast<int>(entries[i].rssi),
+            static_cast<unsigned int>(entries[i].channel),
+            static_cast<unsigned int>(entries[i].authmode),
+            ssidHex);
+        if (n < 0 || static_cast<size_t>(pos + n) >= outCap) {
+            break;
+        }
+        pos += n;
+    }
+    return pos;
+}
+
+int IPC_CODEC::formatEspSys(char* outBuf, size_t outCap, const OPTIFI_BIN_SYS_STATS& sys) {
+    if (!outBuf || outCap == 0) {
+        return -1;
+    }
+    return std::snprintf(outBuf,
+                         outCap,
+                         "%s|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u|%u",
+                         OPTIFI_IPC_PREFIX_ESP_SYS,
+                         static_cast<unsigned int>(sys.intFree),
+                         static_cast<unsigned int>(sys.intTotal),
+                         static_cast<unsigned int>(sys.psramFree),
+                         static_cast<unsigned int>(sys.psramTotal),
+                         static_cast<unsigned int>(sys.appBytes),
+                         static_cast<unsigned int>(sys.partBytes),
+                         static_cast<unsigned int>(sys.flashBytes),
+                         static_cast<unsigned int>(sys.intMinFree),
+                         static_cast<unsigned int>(sys.intLargestBlk),
+                         static_cast<unsigned int>(sys.dmaFree),
+                         static_cast<unsigned int>(sys.psramMinFree),
+                         static_cast<unsigned int>(sys.uptimeMs),
+                         static_cast<unsigned int>(sys.cpuMhz),
+                         static_cast<unsigned int>(sys.urxStackHwm),
+                         static_cast<unsigned int>(sys.utxStackHwm),
+                         static_cast<unsigned int>(sys.mainStackHwm),
+                         static_cast<unsigned int>(sys.usbPoolFree),
+                         static_cast<unsigned int>(sys.usbPoolTotal),
+                         static_cast<unsigned int>(sys.natActive),
+                         static_cast<unsigned int>(sys.poolDrops),
+                         static_cast<unsigned int>(sys.powerMode),
+                         static_cast<unsigned int>(sys.wifiChannel),
+                         static_cast<unsigned int>(sys.credSource));
+}
+
 int IPC_CODEC::formatEspSys(char* outBuf,
                             size_t outCap,
                             uint32_t intFree,
@@ -189,18 +324,78 @@ int IPC_CODEC::formatEspSys(char* outBuf,
                             uint32_t appBytes,
                             uint32_t partBytes,
                             uint32_t flashBytes) {
-    if (!outBuf || outCap == 0) {
-        return -1;
+    OPTIFI_BIN_SYS_STATS sys{};
+    sys.intFree = intFree;
+    sys.intTotal = intTotal;
+    sys.psramFree = psramFree;
+    sys.psramTotal = psramTotal;
+    sys.appBytes = appBytes;
+    sys.partBytes = partBytes;
+    sys.flashBytes = flashBytes;
+    return formatEspSys(outBuf, outCap, sys);
+}
+
+void IPC_COMMAND_MAILBOX::processBuffer(const char* rawBuf, size_t len) {
+    if (!rawBuf || len == 0) {
+        return;
     }
-    return std::snprintf(outBuf,
-                         outCap,
-                         "%s|%u|%u|%u|%u|%u|%u|%u",
-                         OPTIFI_IPC_PREFIX_ESP_SYS,
-                         static_cast<unsigned int>(intFree),
-                         static_cast<unsigned int>(intTotal),
-                         static_cast<unsigned int>(psramFree),
-                         static_cast<unsigned int>(psramTotal),
-                         static_cast<unsigned int>(appBytes),
-                         static_cast<unsigned int>(partBytes),
-                         static_cast<unsigned int>(flashBytes));
+    char lineBuf[OPTIFI_IPC_CMD_BUF_SIZE];
+    size_t pos = 0;
+    for (size_t i = 0; i <= len; i++) {
+        const bool end = (i == len) || rawBuf[i] == '\n' || rawBuf[i] == '\r';
+        if (!end) {
+            if (pos + 1 < sizeof(lineBuf)) {
+                lineBuf[pos++] = rawBuf[i];
+            }
+            continue;
+        }
+        if (pos == 0) {
+            continue;
+        }
+        lineBuf[pos] = '\0';
+        pos = 0;
+
+        IPC_COMMAND cmd{};
+        if (!IPC_CODEC::parseCommand(lineBuf, &cmd)) {
+            continue;
+        }
+        if (cmd.type == IPC_COMMAND_TYPE::SET_PRESET) {
+            OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Command: %s", lineBuf);
+            m_preset.store(cmd.preset);
+        } else if (cmd.type == IPC_COMMAND_TYPE::SCAN_WIFI) {
+            OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Command: %s", lineBuf);
+            m_pendingScan.store(true);
+        } else if (cmd.type == IPC_COMMAND_TYPE::FORGET_WIFI) {
+            OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Command: FORGET_WIFI");
+            m_pendingForget.store(true);
+        } else if (cmd.type == IPC_COMMAND_TYPE::CONNECT_WIFI) {
+            OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Command: CONNECT_WIFI ssid='%s'", cmd.ssid);
+            std::lock_guard<std::mutex> lock(m_wifiMutex);
+            std::snprintf(m_pendingSsid, sizeof(m_pendingSsid), "%s", cmd.ssid);
+            std::snprintf(m_pendingPass, sizeof(m_pendingPass), "%s", cmd.password);
+            m_pendingWifiConnect = true;
+        }
+    }
+}
+
+bool IPC_COMMAND_MAILBOX::popPendingWifiConnect(char* outSsid,
+                                                size_t ssidCap,
+                                                char* outPass,
+                                                size_t passCap) {
+    if (!outSsid || ssidCap == 0 || !outPass || passCap == 0) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(m_wifiMutex);
+    if (!m_pendingWifiConnect) {
+        return false;
+    }
+    std::snprintf(outSsid, ssidCap, "%s", m_pendingSsid);
+    std::snprintf(outPass, passCap, "%s", m_pendingPass);
+    std::memset(m_pendingPass, 0, sizeof(m_pendingPass));
+    m_pendingWifiConnect = false;
+    return true;
+}
+
+bool IPC_COMMAND_MAILBOX::popPendingForgetWifi() {
+    return m_pendingForget.exchange(false);
 }

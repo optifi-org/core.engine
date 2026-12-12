@@ -28,8 +28,11 @@ constexpr uint8_t OPTIFI_PKT_CREDIT = 0x03;
 constexpr uint8_t OPTIFI_PKT_LOG_BIN = 0x04;
 constexpr uint8_t OPTIFI_PKT_WIFI_BIN = 0x05;
 constexpr uint8_t OPTIFI_PKT_SYS_BIN = 0x06;
+constexpr uint8_t OPTIFI_PKT_WIFI_CFG = 0x07;
+constexpr uint8_t OPTIFI_PKT_SCAN_BIN = 0x08;
 constexpr uint8_t OPTIFI_CTRL_SCAN = 0x10;
 constexpr uint8_t OPTIFI_CTRL_SET_MODE = 0x12;
+constexpr uint8_t OPTIFI_CTRL_FORGET_WIFI = 0x13;
 
 #ifndef OPTIFI_BUILD_SERIES_STR
 #define OPTIFI_BUILD_SERIES_STR "Standalone"
@@ -109,17 +112,19 @@ constexpr wchar_t OPTIFI_WIN_TUNNEL_TYPE[] = L"OptiFi";
 constexpr char OPTIFI_WINTUN_DLL_NAME[] = "wintun.dll";
 
 // --- IPC Protocol Strings ---
-constexpr size_t OPTIFI_IPC_CMD_BUF_SIZE = 128;
-constexpr size_t OPTIFI_IPC_MSG_BUF_SIZE = 256;
+constexpr size_t OPTIFI_IPC_CMD_BUF_SIZE = 256;
+constexpr size_t OPTIFI_IPC_MSG_BUF_SIZE = 2048;
 constexpr int OPTIFI_IPC_POLL_TIMEOUT_MS = 500;
 constexpr int OPTIFI_IPC_CLIENT_POLL_MS = 100;
-constexpr int OPTIFI_WIN_PIPE_BUF_SIZE = 1024;
+constexpr int OPTIFI_WIN_PIPE_BUF_SIZE = 2048;
 constexpr int OPTIFI_WIN_PIPE_IDLE_SLEEP_MS = 10;
 
 constexpr char OPTIFI_IPC_CMD_SET_BATTERY[] = "SET_BATTERY";
 constexpr char OPTIFI_IPC_CMD_SET_PERFORMANCE[] = "SET_PERFORMANCE";
 constexpr char OPTIFI_IPC_CMD_SET_BALANCED[] = "SET_BALANCED";
 constexpr char OPTIFI_IPC_CMD_SCAN_WIFI[] = "SCAN_WIFI";
+constexpr char OPTIFI_IPC_CMD_CONNECT_WIFI[] = "CONNECT_WIFI";
+constexpr char OPTIFI_IPC_CMD_FORGET_WIFI[] = "FORGET_WIFI";
 
 constexpr char OPTIFI_IPC_PREFIX_TELEMETRY[] = "TELEMETRY";
 constexpr char OPTIFI_IPC_PREFIX_MSG[] = "MSG";
@@ -128,6 +133,7 @@ constexpr char OPTIFI_IPC_PREFIX_PKT_STATS[] = "PKT_STATS";
 constexpr char OPTIFI_IPC_PREFIX_PKT_EVENT[] = "PKT_EVENT";
 constexpr char OPTIFI_IPC_PREFIX_HW_STATUS[] = "HW_STATUS";
 constexpr char OPTIFI_IPC_PREFIX_WIFI_STATUS[] = "WIFI_STATUS";
+constexpr char OPTIFI_IPC_PREFIX_WIFI_SCAN[] = "WIFI_SCAN";
 constexpr char OPTIFI_IPC_PREFIX_ESP_SYS[] = "ESP_SYS";
 
 // --- Binary Log Event IDs (Host events >= 100, ESP events 1..99) ---
@@ -150,6 +156,8 @@ constexpr uint16_t OPTIFI_EVT_HOST_USB_DISCONNECTED = 103;
 constexpr uint16_t OPTIFI_EVT_HOST_SET_PRESET = 104;
 constexpr uint16_t OPTIFI_EVT_HOST_SCAN_WIFI = 105;
 constexpr uint16_t OPTIFI_EVT_HOST_PKT_DROP = 106;
+constexpr uint16_t OPTIFI_EVT_HOST_CONNECT_WIFI = 107;
+constexpr uint16_t OPTIFI_EVT_HOST_FORGET_WIFI = 108;
 
 // --- Log Tags ---
 constexpr char OPTIFI_TAG_CORE[] = "CORE";

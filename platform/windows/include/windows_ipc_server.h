@@ -15,6 +15,7 @@
 
 #include "config/optifi_macros.h"
 #include "ipc/i_ipc_server.h"
+#include "ipc/ipc_protocol.h"
 
 class WINDOWS_IPC_SERVER : public I_IPC_SERVER {
 public:
@@ -28,6 +29,8 @@ public:
     DRIVER_PRESET getCurrentPreset() const override;
     bool hasPendingScan() override;
     void clearPendingScan() override;
+    bool popPendingWifiConnect(char* outSsid, size_t ssidCap, char* outPass, size_t passCap) override;
+    bool popPendingForgetWifi() override;
     bool broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) override;
     bool broadcastMessage(const char* msg) override;
 
@@ -40,6 +43,5 @@ private:
     std::atomic<bool> m_running{false};
     std::thread m_thread;
     std::mutex m_writeMutex;
-    std::atomic<DRIVER_PRESET> m_preset{DRIVER_PRESET::BALANCED};
-    std::atomic<bool> m_pendingScan{false};
+    IPC_COMMAND_MAILBOX m_mailbox;
 };

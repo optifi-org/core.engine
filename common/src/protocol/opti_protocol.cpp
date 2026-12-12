@@ -8,10 +8,11 @@
 #include "config/optifi_macros.h"
 #include <cstring>
 
-size_t OPTI_FRAME_CODEC::encodeDataFrame(const uint8_t* payload,
-                                         uint16_t length,
-                                         uint8_t* outBuf,
-                                         size_t outCapacity) const {
+size_t OPTI_FRAME_CODEC::encodePacket(PACKET_TYPE type,
+                                       const uint8_t* payload,
+                                       uint16_t length,
+                                       uint8_t* outBuf,
+                                       size_t outCapacity) const {
     if (!payload || !outBuf || (OPTIFI_HEADER_SIZE + length > outCapacity)) {
         return 0;
     }
@@ -20,11 +21,18 @@ size_t OPTI_FRAME_CODEC::encodeDataFrame(const uint8_t* payload,
     outBuf[1] = OPTIFI_MAGIC_B1;
     outBuf[2] = OPTIFI_MAGIC_B2;
     outBuf[3] = OPTIFI_MAGIC_B3;
-    outBuf[4] = static_cast<uint8_t>(PACKET_TYPE::DATA);
+    outBuf[4] = static_cast<uint8_t>(type);
     OPTIFI_PACK_U16_LE(&outBuf[5], length);
     std::memcpy(&outBuf[OPTIFI_HEADER_SIZE], payload, length);
 
     return OPTIFI_HEADER_SIZE + length;
+}
+
+size_t OPTI_FRAME_CODEC::encodeDataFrame(const uint8_t* payload,
+                                         uint16_t length,
+                                         uint8_t* outBuf,
+                                         size_t outCapacity) const {
+    return encodePacket(PACKET_TYPE::DATA, payload, length, outBuf, outCapacity);
 }
 
 size_t OPTI_FRAME_CODEC::encodeControlFrame(CONTROL_OPCODE opcode,

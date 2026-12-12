@@ -124,6 +124,7 @@ void BRIDGE_ENGINE::stepOnce() {
     checkHardwareReconnect(now);
     syncPowerPreset();
     syncScanRequest();
+    syncWifiConfig();
 
     const DRIVER_PRESET currentPreset = m_ipcServer->getCurrentPreset();
     const int sleepUs = getPollSleepUs(currentPreset);
@@ -343,6 +344,51 @@ void BRIDGE_ENGINE::syncScanRequest() {
             OPTIFI_LOG_LVL_INFO, OPTIFI_LOG_TAG_WIFI, OPTIFI_EVT_HOST_SCAN_WIFI, 0, 0, 0);
     }
     m_ipcServer->clearPendingScan();
+}
+
+void BRIDGE_ENGINE::syncWifiConfig() {
+    OPTIFI_BIN_WIFI_CFG cfg{};
+    if (m_ipcServer->popPendingWifiConnect(cfg.ssid, sizeof(cfg.ssid), cfg.password, sizeof(cfg.password))) {
+        cfg.saveNvs = 1;
+        uint8_t frameBuf[OPTIFI_HEADER_SIZE + sizeof(OPTIFI_BIN_WIFI_CFG)];
+        const size_t frameSize = m_frameCodec.encodePacket(
+            PACKET_TYPE::WIFI_CFG,
+            reinterpret_cast<const uint8_t*>(&cfg),
+            static_cast<uint16_t>(sizeof(cfg)),
+            frameBuf,
+            sizeof(frameBuf));
+        const size_t ssidLen = std::strlen(cfg.ssid);
+        if (frameSize > 0) {
+            m_hardware->sendPacket(frameBuf, static_cast<uint32_t>(frameSize));
+            OPTIFI_LOG_INFO(OPTIFI_TAG_CORE, "Sent dynamic Wi-Fi config for SSID '%s'", cfg.ssid);
+            m_oflog.writeHostLog(OPTIFI_LOG_LVL_INFO,
+                                 OPTIFI_LOG_TAG_WIFI,
+                                 OPTIFI_EVT_HOST_CONNECT_WIFI,
+                                 static_cast<int32_t>(ssidLen),
+                                 0,
+                                 0);
+        }
+        std::memset(&cfg, 0, sizeof(cfg));
+    }
+
+    if (m_ipcServer->popPendingForgetWifi()) {
+        uint8_t ctrlBuf[OPTIFI_HEADER_SIZE];
+        const size_t frameSize = m_frameCodec.encodeControlFrame(
+            CONTROL_OPCODE::FORGET_WIFI,
+            1,
+            ctrlBuf,
+            sizeof(ctrlBuf));
+        if (frameSize > 0) {
+            m_hardware->sendPacket(ctrlBuf, static_cast<uint32_t>(frameSize));
+            OPTIFI_LOG_INFO(OPTIFI_TAG_CORE, "Sent Forget Saved Wi-Fi Control Packet");
+            m_oflog.writeHostLog(OPTIFI_LOG_LVL_INFO,
+                                 OPTIFI_LOG_TAG_WIFI,
+                                 OPTIFI_EVT_HOST_FORGET_WIFI,
+                                 0,
+                                 0,
+                                 0);
+        }
+    }
 }
 
 void BRIDGE_ENGINE::recordPacketMetrics(uint8_t directionByte,
@@ -579,17 +625,49 @@ void BRIDGE_ENGINE::onUsbFrameDecoded(const DECODED_FRAME* frame, void* userData
         self->m_oflog.writeSysBin(sys);
 
         char sysBuf[OPTIFI_IPC_MSG_BUF_SIZE];
-        if (IPC_CODEC::formatEspSys(sysBuf,
-                                    sizeof(sysBuf),
-                                    sys.intFree,
-                                    sys.intTotal,
-                                    sys.psramFree,
-                                    sys.psramTotal,
-                                    sys.appBytes,
-                                    sys.partBytes,
-                                    sys.flashBytes) > 0) {
+        if (IPC_CODEC::formatEspSys(sysBuf, sizeof(sysBuf), sys) > 0) {
             self->m_ipcServer->broadcastMessage(sysBuf);
         }
+        return;
+    }
+
+    if (frame->type == PACKET_TYPE::SCAN_BIN && frame->length >= 2 && frame->payload) {
+        const uint8_t rawCount = frame->payload[0];
+        const size_t maxByLen = (static_cast<size_t>(frame->length) - 2U) / sizeof(OPTIFI_BIN_SCAN_ENTRY);
+        uint8_t count = (rawCount <= maxByLen) ? rawCount : static_cast<uint8_t>(maxByLen);
+        if (count > 16U) {
+            count = 16U;
+        }
+        OPTIFI_BIN_SCAN_ENTRY entries[16]{};
+        for (uint8_t i = 0; i < count; i++) {
+            std::memcpy(&entries[i],
+                        frame->payload + 2U + static_cast<size_t>(i) * sizeof(OPTIFI_BIN_SCAN_ENTRY),
+                        sizeof(OPTIFI_BIN_SCAN_ENTRY));
+            entries[i].ssid[sizeof(entries[i].ssid) - 1] = '\0';
+        }
+
+        char scanBuf[OPTIFI_IPC_MSG_BUF_SIZE];
+        if (IPC_CODEC::formatWifiScan(scanBuf, sizeof(scanBuf), entries, count) > 0) {
+            self->m_ipcServer->broadcastMessage(scanBuf);
+        }
+
+        char csvBuf[512]{};
+        size_t csvPos = 0;
+        for (uint8_t i = 0; i < count; i++) {
+            if (entries[i].ssid[0] == '\0') {
+                continue;
+            }
+            const int n = std::snprintf(csvBuf + csvPos,
+                                        sizeof(csvBuf) - csvPos,
+                                        "%s%s",
+                                        csvPos > 0 ? "," : "",
+                                        entries[i].ssid);
+            if (n < 0 || csvPos + static_cast<size_t>(n) >= sizeof(csvBuf)) {
+                break;
+            }
+            csvPos += static_cast<size_t>(n);
+        }
+        self->m_oflog.writeWifiList(csvBuf, static_cast<uint16_t>(csvPos));
         return;
     }
 

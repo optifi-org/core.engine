@@ -6,19 +6,26 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include "ipc/i_ipc_server.h"
+#include "protocol/opti_protocol.h"
 
 enum class IPC_COMMAND_TYPE : uint8_t {
     NONE = 0,
     SET_PRESET,
-    SCAN_WIFI
+    SCAN_WIFI,
+    CONNECT_WIFI,
+    FORGET_WIFI
 };
 
 struct IPC_COMMAND {
     IPC_COMMAND_TYPE type;
     DRIVER_PRESET preset;
+    char ssid[33];
+    char password[65];
 };
 
 class IPC_CODEC {
@@ -74,6 +81,15 @@ public:
                                 uint32_t fwRx,
                                 uint32_t fwTx);
 
+    static int formatWifiScan(char* outBuf,
+                              size_t outCap,
+                              const OPTIFI_BIN_SCAN_ENTRY* entries,
+                              uint8_t count);
+
+    static int formatEspSys(char* outBuf,
+                            size_t outCap,
+                            const OPTIFI_BIN_SYS_STATS& sys);
+
     static int formatEspSys(char* outBuf,
                             size_t outCap,
                             uint32_t intFree,
@@ -83,4 +99,23 @@ public:
                             uint32_t appBytes,
                             uint32_t partBytes,
                             uint32_t flashBytes);
+};
+
+class IPC_COMMAND_MAILBOX {
+public:
+    void processBuffer(const char* rawBuf, size_t len);
+    DRIVER_PRESET getCurrentPreset() const { return m_preset.load(); }
+    bool hasPendingScan() const { return m_pendingScan.load(); }
+    void clearPendingScan() { m_pendingScan.store(false); }
+    bool popPendingWifiConnect(char* outSsid, size_t ssidCap, char* outPass, size_t passCap);
+    bool popPendingForgetWifi();
+
+private:
+    std::atomic<DRIVER_PRESET> m_preset{DRIVER_PRESET::BALANCED};
+    std::atomic<bool> m_pendingScan{false};
+    std::atomic<bool> m_pendingForget{false};
+    std::mutex m_wifiMutex;
+    bool m_pendingWifiConnect = false;
+    char m_pendingSsid[33]{};
+    char m_pendingPass[65]{};
 };

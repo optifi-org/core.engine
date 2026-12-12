@@ -52,15 +52,23 @@ void LINUX_IPC_SERVER::stopListening() {
 }
 
 DRIVER_PRESET LINUX_IPC_SERVER::getCurrentPreset() const {
-    return m_preset.load();
+    return m_mailbox.getCurrentPreset();
 }
 
 bool LINUX_IPC_SERVER::hasPendingScan() {
-    return m_pendingScan.load();
+    return m_mailbox.hasPendingScan();
 }
 
 void LINUX_IPC_SERVER::clearPendingScan() {
-    m_pendingScan.store(false);
+    m_mailbox.clearPendingScan();
+}
+
+bool LINUX_IPC_SERVER::popPendingWifiConnect(char* outSsid, size_t ssidCap, char* outPass, size_t passCap) {
+    return m_mailbox.popPendingWifiConnect(outSsid, ssidCap, outPass, passCap);
+}
+
+bool LINUX_IPC_SERVER::popPendingForgetWifi() {
+    return m_mailbox.popPendingForgetWifi();
 }
 
 bool LINUX_IPC_SERVER::broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeBytes) {
@@ -145,16 +153,7 @@ void LINUX_IPC_SERVER::handleClient(int clientFd) {
                 break;
             }
             buf[n] = '\0';
-            OPTIFI_LOG_INFO(OPTIFI_TAG_IPC, "Command: %s", buf);
-
-            IPC_COMMAND cmd{};
-            if (IPC_CODEC::parseCommand(buf, &cmd)) {
-                if (cmd.type == IPC_COMMAND_TYPE::SET_PRESET) {
-                    m_preset.store(cmd.preset);
-                } else if (cmd.type == IPC_COMMAND_TYPE::SCAN_WIFI) {
-                    m_pendingScan.store(true);
-                }
-            }
+            m_mailbox.processBuffer(buf, static_cast<size_t>(n));
         }
     }
 }
