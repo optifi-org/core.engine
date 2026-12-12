@@ -7,6 +7,7 @@
 #include "engine/bridge_engine.h"
 #include "ipc/ipc_protocol.h"
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 
 BRIDGE_ENGINE::BRIDGE_ENGINE(std::unique_ptr<I_ADAPTER> adapter,
@@ -21,7 +22,9 @@ BRIDGE_ENGINE::BRIDGE_ENGINE(std::unique_ptr<I_ADAPTER> adapter,
 
 BRIDGE_ENGINE::~BRIDGE_ENGINE() {
     stop();
+    stopUsbRx();
     stopWatchdog();
+    m_oflog.close();
 
     if (m_adapter) {
         m_adapter->shutdown();
@@ -34,9 +37,27 @@ BRIDGE_ENGINE::~BRIDGE_ENGINE() {
     }
 }
 
+void BRIDGE_ENGINE::setOflogPath(const char* path) {
+    if (path) {
+        std::snprintf(m_oflogPath, sizeof(m_oflogPath), "%s", path);
+    } else {
+        m_oflogPath[0] = '\0';
+    }
+}
+
 bool BRIDGE_ENGINE::initialize() {
     if (!m_ipcServer || !m_hardware || !m_adapter) {
         return false;
+    }
+
+    if (m_oflogPath[0] != '\0') {
+        if (m_oflog.open(m_oflogPath)) {
+            OPTIFI_LOG_INFO(OPTIFI_TAG_CORE, "Binary .oflog active -> %s", m_oflogPath);
+            m_oflog.writeHostLog(
+                OPTIFI_LOG_LVL_INFO, OPTIFI_LOG_TAG_CORE, OPTIFI_EVT_HOST_ENGINE_START, 0, 0, 0);
+        } else {
+            OPTIFI_LOG_ERR(OPTIFI_TAG_CORE, "Failed to open .oflog at %s", m_oflogPath);
+        }
     }
 
     if (m_ipcServer->startListening()) {
@@ -46,6 +67,11 @@ bool BRIDGE_ENGINE::initialize() {
     OPTIFI_LOG_INFO(OPTIFI_TAG_CORE, "Initializing hardware...");
     if (!m_hardware->initialize()) {
         OPTIFI_LOG_ERR(OPTIFI_TAG_CORE, "Hardware initialization failed!");
+    }
+    m_lastHwConnected = m_hardware->isConnected();
+    if (m_lastHwConnected) {
+        m_oflog.writeHostLog(
+            OPTIFI_LOG_LVL_INFO, OPTIFI_LOG_TAG_USB, OPTIFI_EVT_HOST_USB_CONNECTED, 1, 0, 0);
     }
 
     OPTIFI_LOG_INFO(OPTIFI_TAG_CORE, "Initializing network adapter...");
@@ -65,16 +91,24 @@ bool BRIDGE_ENGINE::initialize() {
 void BRIDGE_ENGINE::run() {
     m_running.store(true);
     startWatchdog();
+    if (m_hardware && m_hardware->isConnected()) {
+        startUsbRx();
+    }
 
     while (m_running.load()) {
         stepOnce();
     }
 
+    stopUsbRx();
     stopWatchdog();
+    m_oflog.writeHostLog(
+        OPTIFI_LOG_LVL_INFO, OPTIFI_LOG_TAG_CORE, OPTIFI_EVT_HOST_ENGINE_STOP, 0, 0, 0);
+    m_oflog.flush();
 }
 
 void BRIDGE_ENGINE::stop() {
     m_running.store(false);
+    m_usbRxRunning.store(false);
 }
 
 void BRIDGE_ENGINE::stepOnce() {
@@ -95,7 +129,11 @@ void BRIDGE_ENGINE::stepOnce() {
     const int sleepUs = getPollSleepUs(currentPreset);
 
     const bool hasOsPacket = pumpAdapterToUsb(debugLoop);
-    const bool hasUsbPacket = pumpUsbToAdapter(debugLoop);
+    bool hasUsbPacket = false;
+    // Inline USB RX only when called standalone in unit tests (or before dedicated RX thread runs).
+    if (!m_usbRxRunning.load()) {
+        hasUsbPacket = pumpUsbToAdapter(debugLoop);
+    }
 
     if (!hasOsPacket && !hasUsbPacket && sleepUs > 0) {
         m_debugStage.store(ENGINE_STAGE::SLEEP);
@@ -132,50 +170,115 @@ void BRIDGE_ENGINE::watchdogLoop() {
     }
 }
 
+void BRIDGE_ENGINE::startUsbRx() {
+    if (m_usbRxThread.joinable()) {
+        return;
+    }
+    m_usbRxRunning.store(true);
+    m_usbRxThread = std::thread(&BRIDGE_ENGINE::usbRxLoop, this);
+}
+
+void BRIDGE_ENGINE::stopUsbRx() {
+    m_usbRxRunning.store(false);
+    if (m_usbRxThread.joinable()) {
+        m_usbRxThread.join();
+    }
+}
+
+void BRIDGE_ENGINE::usbRxLoop() {
+    while (m_running.load() && m_usbRxRunning.load()) {
+        if (!m_hardware || !m_hardware->isConnected()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
+        pumpUsbToAdapter(false);
+    }
+}
+
 void BRIDGE_ENGINE::publishPeriodicStats(std::time_t now) {
     if (now - m_lastLogTime < OPTIFI_STATS_INTERVAL_SEC) {
         return;
     }
 
+    BRIDGE_STATS snap{};
+    {
+        std::lock_guard<std::mutex> lock(m_statsMutex);
+        snap = m_stats;
+    }
+    const bool usbUp = m_hardware->isConnected();
+
     OPTIFI_LOG_INFO(OPTIFI_TAG_STATS,
                     "TX: %llu packets | RX: %llu packets",
-                    static_cast<unsigned long long>(m_stats.txPackets),
-                    static_cast<unsigned long long>(m_stats.rxPackets));
+                    static_cast<unsigned long long>(snap.txPackets),
+                    static_cast<unsigned long long>(snap.rxPackets));
+
+    OFLOG_HOST_STATS_PAYLOAD binStats{};
+    binStats.txPackets = snap.txPackets;
+    binStats.rxPackets = snap.rxPackets;
+    binStats.txBytes = snap.txBytes;
+    binStats.rxBytes = snap.rxBytes;
+    binStats.arpPackets = snap.arpPackets;
+    binStats.icmpPackets = snap.icmpPackets;
+    binStats.tcpPackets = snap.tcpPackets;
+    binStats.udpPackets = snap.udpPackets;
+    binStats.dnsPackets = snap.dnsPackets;
+    binStats.ipv6Packets = snap.ipv6Packets;
+    binStats.otherPackets = snap.otherPackets;
+    binStats.droppedPackets = snap.droppedPackets;
+    binStats.usbConnected = usbUp ? 1 : 0;
+    m_oflog.writeHostStats(binStats);
+    m_oflog.flush();
 
     m_debugStage.store(ENGINE_STAGE::IPC_WRITE);
     char statsMsg[OPTIFI_IPC_MSG_BUF_SIZE];
     if (IPC_CODEC::formatBridgeStats(statsMsg,
                                      sizeof(statsMsg),
-                                     m_stats.txPackets,
-                                     m_stats.rxPackets,
+                                     snap.txPackets,
+                                     snap.rxPackets,
                                      OPTIFI_DEFAULT_CREDITS) > 0) {
         m_ipcServer->broadcastMessage(statsMsg);
     }
     if (IPC_CODEC::formatPacketStats(statsMsg,
                                      sizeof(statsMsg),
-                                     m_stats.txBytes,
-                                     m_stats.rxBytes,
-                                     m_stats.arpPackets,
-                                     m_stats.icmpPackets,
-                                     m_stats.tcpPackets,
-                                     m_stats.udpPackets,
-                                     m_stats.dnsPackets,
-                                     m_stats.ipv6Packets,
-                                     m_stats.otherPackets,
-                                     m_stats.droppedPackets,
-                                     m_hardware->isConnected()) > 0) {
+                                     snap.txBytes,
+                                     snap.rxBytes,
+                                     snap.arpPackets,
+                                     snap.icmpPackets,
+                                     snap.tcpPackets,
+                                     snap.udpPackets,
+                                     snap.dnsPackets,
+                                     snap.ipv6Packets,
+                                     snap.otherPackets,
+                                     snap.droppedPackets,
+                                     usbUp) > 0) {
         m_ipcServer->broadcastMessage(statsMsg);
     }
-    if (IPC_CODEC::formatHwStatus(statsMsg, sizeof(statsMsg), m_hardware->isConnected()) > 0) {
+    if (IPC_CODEC::formatHwStatus(statsMsg, sizeof(statsMsg), usbUp) > 0) {
         m_ipcServer->broadcastMessage(statsMsg);
     }
     m_lastLogTime = now;
 }
 
 void BRIDGE_ENGINE::checkHardwareReconnect(std::time_t now) {
-    if (!m_hardware->isConnected() && (now - m_lastHwRetry >= OPTIFI_HW_RECONNECT_INTERVAL_SEC)) {
+    const bool currentlyConnected = m_hardware->isConnected();
+    if (!currentlyConnected && m_lastHwConnected) {
+        m_lastHwConnected = false;
+        m_oflog.writeHostLog(
+            OPTIFI_LOG_LVL_WARN, OPTIFI_LOG_TAG_USB, OPTIFI_EVT_HOST_USB_DISCONNECTED, 0, 0, 0);
+        stopUsbRx();
+        m_hardware->disconnect();
+    }
+
+    if (!currentlyConnected && (now - m_lastHwRetry >= OPTIFI_HW_RECONNECT_INTERVAL_SEC)) {
         if (m_hardware->initialize()) {
             OPTIFI_LOG_INFO(OPTIFI_TAG_USB, "Hardware successfully RECONNECTED.");
+            m_lastHwConnected = true;
+            m_frameCodec.reset();
+            m_oflog.writeHostLog(
+                OPTIFI_LOG_LVL_INFO, OPTIFI_LOG_TAG_USB, OPTIFI_EVT_HOST_USB_CONNECTED, 2, 0, 0);
+            if (m_running.load()) {
+                startUsbRx();
+            }
         }
         m_lastHwRetry = now;
     }
@@ -187,10 +290,17 @@ void BRIDGE_ENGINE::syncPowerPreset() {
         return;
     }
 
+    uint8_t espModeByte = 1; // BALANCED -> WIFI_PS_MIN_MODEM
+    if (currentPreset == DRIVER_PRESET::PERFORMANCE) {
+        espModeByte = 0; // PERFORMANCE -> WIFI_PS_NONE
+    } else if (currentPreset == DRIVER_PRESET::BATTERY) {
+        espModeByte = 2; // BATTERY -> WIFI_PS_MAX_MODEM
+    }
+
     uint8_t ctrlBuf[OPTIFI_HEADER_SIZE];
     const size_t frameSize = m_frameCodec.encodeControlFrame(
         CONTROL_OPCODE::SET_MODE,
-        static_cast<uint8_t>(currentPreset),
+        espModeByte,
         ctrlBuf,
         sizeof(ctrlBuf));
 
@@ -199,6 +309,12 @@ void BRIDGE_ENGINE::syncPowerPreset() {
         OPTIFI_LOG_INFO(OPTIFI_TAG_CORE,
                         "Sent Power Mode Control Packet: %d",
                         static_cast<int>(currentPreset));
+        m_oflog.writeHostLog(OPTIFI_LOG_LVL_INFO,
+                             OPTIFI_LOG_TAG_CORE,
+                             OPTIFI_EVT_HOST_SET_PRESET,
+                             static_cast<int32_t>(currentPreset),
+                             0,
+                             0);
     }
     m_lastPreset = currentPreset;
 }
@@ -218,33 +334,63 @@ void BRIDGE_ENGINE::syncScanRequest() {
     if (frameSize > 0) {
         m_hardware->sendPacket(ctrlBuf, static_cast<uint32_t>(frameSize));
         OPTIFI_LOG_INFO(OPTIFI_TAG_CORE, "Sent WiFi Scan Control Packet");
+        m_oflog.writeHostLog(
+            OPTIFI_LOG_LVL_INFO, OPTIFI_LOG_TAG_WIFI, OPTIFI_EVT_HOST_SCAN_WIFI, 0, 0, 0);
     }
     m_ipcServer->clearPendingScan();
 }
 
-void BRIDGE_ENGINE::recordPacketSummary(const char* direction,
-                                          const PACKET_SUMMARY& summary,
-                                          uint32_t bytes) {
-    switch (summary.proto) {
-    case PACKET_PROTO::ARP:  m_stats.arpPackets++; break;
-    case PACKET_PROTO::ICMP: m_stats.icmpPackets++; break;
-    case PACKET_PROTO::TCP:  m_stats.tcpPackets++; break;
-    case PACKET_PROTO::UDP:  m_stats.udpPackets++; break;
-    case PACKET_PROTO::DNS:  m_stats.dnsPackets++; break;
-    case PACKET_PROTO::IPV6: m_stats.ipv6Packets++; break;
-    case PACKET_PROTO::IPV4:
-    case PACKET_PROTO::OTHER:
-    default:                 m_stats.otherPackets++; break;
+void BRIDGE_ENGINE::recordPacketMetrics(uint8_t directionByte,
+                                        const char* direction,
+                                        const PACKET_SUMMARY& summary,
+                                        uint32_t bytes,
+                                        uint64_t costUs) {
+    OFLOG_LATENCY_SAMPLE_PAYLOAD sample{};
+    sample.bytes = bytes;
+    sample.costUs = static_cast<uint32_t>(costUs);
+    sample.srcPort = summary.srcPort;
+    sample.dstPort = summary.dstPort;
+    sample.direction = directionByte;
+    sample.proto = static_cast<uint8_t>(summary.proto);
+    m_oflog.writeLatencySample(sample);
+
+    bool emitUiEvent = false;
+    {
+        std::lock_guard<std::mutex> lock(m_statsMutex);
+        if (directionByte == 0) {
+            m_stats.txPackets++;
+            m_stats.txBytes += bytes;
+        } else {
+            m_stats.rxPackets++;
+            m_stats.rxBytes += bytes;
+        }
+
+        switch (summary.proto) {
+        case PACKET_PROTO::ARP:  m_stats.arpPackets++; break;
+        case PACKET_PROTO::ICMP: m_stats.icmpPackets++; break;
+        case PACKET_PROTO::TCP:  m_stats.tcpPackets++; break;
+        case PACKET_PROTO::UDP:  m_stats.udpPackets++; break;
+        case PACKET_PROTO::DNS:  m_stats.dnsPackets++; break;
+        case PACKET_PROTO::IPV6: m_stats.ipv6Packets++; break;
+        case PACKET_PROTO::IPV4:
+        case PACKET_PROTO::OTHER:
+        default:                 m_stats.otherPackets++; break;
+        }
+
+        const auto nowTp = std::chrono::steady_clock::now();
+        const bool highValue = (summary.proto == PACKET_PROTO::ARP ||
+                                summary.proto == PACKET_PROTO::ICMP ||
+                                summary.proto == PACKET_PROTO::DNS);
+        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            nowTp - m_lastPktEventTime).count();
+
+        if (highValue || elapsedMs >= 100 || (m_stats.txPackets + m_stats.rxPackets) <= 8) {
+            m_lastPktEventTime = nowTp;
+            emitUiEvent = true;
+        }
     }
 
-    const auto nowTp = std::chrono::steady_clock::now();
-    const bool highValue = (summary.proto == PACKET_PROTO::ARP ||
-                            summary.proto == PACKET_PROTO::ICMP ||
-                            summary.proto == PACKET_PROTO::DNS);
-    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-        nowTp - m_lastPktEventTime).count();
-
-    if (highValue || elapsedMs >= 100 || (m_stats.txPackets + m_stats.rxPackets) <= 8) {
+    if (emitUiEvent) {
         char evBuf[OPTIFI_IPC_MSG_BUF_SIZE];
         if (IPC_CODEC::formatPacketEvent(evBuf,
                                          sizeof(evBuf),
@@ -254,13 +400,14 @@ void BRIDGE_ENGINE::recordPacketSummary(const char* direction,
                                          summary.srcPort,
                                          summary.dstPort) > 0) {
             m_ipcServer->broadcastMessage(evBuf);
-            m_lastPktEventTime = nowTp;
         }
     }
+    m_ipcServer->broadcastTelemetry(costUs, bytes);
 }
 
 bool BRIDGE_ENGINE::pumpAdapterToUsb(bool debugLoop) {
     bool hasOsPacket = false;
+    size_t txBatchOffset = 0;
 
     if (debugLoop) {
         OPTIFI_LOG_INFO(OPTIFI_TAG_LOOP, "reading adapter");
@@ -278,10 +425,24 @@ bool BRIDGE_ENGINE::pumpAdapterToUsb(bool debugLoop) {
         hasOsPacket = true;
         if (packetSize > OPTIFI_MAX_PAYLOAD_SIZE ||
             (packetSize + OPTIFI_HEADER_SIZE) > sizeof(m_usbTxBuf)) {
-            m_stats.droppedPackets++;
-            OPTIFI_LOG_ERR(OPTIFI_TAG_TAP_TO_USB, "Dropping oversize packet: %u bytes", packetSize);
+            {
+                std::lock_guard<std::mutex> lock(m_statsMutex);
+                m_stats.droppedPackets++;
+            }
+            m_oflog.writeHostLog(OPTIFI_LOG_LVL_ERR,
+                                 OPTIFI_LOG_TAG_NET,
+                                 OPTIFI_EVT_HOST_PKT_DROP,
+                                 static_cast<int32_t>(packetSize),
+                                 0,
+                                 0);
             m_adapter->releasePacket(rawPacket);
             continue;
+        }
+
+        if (txBatchOffset + OPTIFI_HEADER_SIZE + packetSize > sizeof(m_usbTxBuf)) {
+            m_debugStage.store(ENGINE_STAGE::USB_SEND);
+            m_hardware->sendPacket(m_usbTxBuf, static_cast<uint32_t>(txBatchOffset));
+            txBatchOffset = 0;
         }
 
         const auto startTp = std::chrono::steady_clock::now();
@@ -289,24 +450,24 @@ bool BRIDGE_ENGINE::pumpAdapterToUsb(bool debugLoop) {
         const size_t encodedSize = m_frameCodec.encodeDataFrame(
             rawPacket,
             static_cast<uint16_t>(packetSize),
-            m_usbTxBuf,
-            sizeof(m_usbTxBuf));
+            m_usbTxBuf + txBatchOffset,
+            sizeof(m_usbTxBuf) - txBatchOffset);
 
         if (encodedSize > 0) {
-            m_debugStage.store(ENGINE_STAGE::USB_SEND);
-            m_hardware->sendPacket(m_usbTxBuf, static_cast<uint32_t>(encodedSize));
-
+            txBatchOffset += encodedSize;
             const auto costRaw = std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() - startTp).count();
             const uint64_t costUs = costRaw > 0 ? static_cast<uint64_t>(costRaw) : 1ULL;
 
-            m_stats.txPackets++;
-            m_stats.txBytes += packetSize;
             m_debugStage.store(ENGINE_STAGE::IPC_WRITE);
-            recordPacketSummary("TX", summary, packetSize);
-            m_ipcServer->broadcastTelemetry(costUs, packetSize);
+            recordPacketMetrics(0, "TX", summary, packetSize, costUs);
         }
         m_adapter->releasePacket(rawPacket);
+    }
+
+    if (txBatchOffset > 0) {
+        m_debugStage.store(ENGINE_STAGE::USB_SEND);
+        m_hardware->sendPacket(m_usbTxBuf, static_cast<uint32_t>(txBatchOffset));
     }
 
     if (debugLoop) {
@@ -366,15 +527,68 @@ void BRIDGE_ENGINE::onUsbFrameDecoded(const DECODED_FRAME* frame, void* userData
             const auto costRaw = std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() - startTp).count();
             const uint64_t costUs = costRaw > 0 ? static_cast<uint64_t>(costRaw) : 1ULL;
-
-            self->m_stats.rxPackets++;
-            self->m_stats.rxBytes += frame->length;
-            self->recordPacketSummary("RX", summary, frame->length);
-            self->m_ipcServer->broadcastTelemetry(costUs, frame->length);
+            self->recordPacketMetrics(1, "RX", summary, frame->length, costUs);
         } else {
+            std::lock_guard<std::mutex> lock(self->m_statsMutex);
             self->m_stats.droppedPackets++;
         }
-    } else if (frame->type == PACKET_TYPE::STATUS && frame->length > 0 && frame->payload) {
+        return;
+    }
+
+    if (frame->type == PACKET_TYPE::LOG_BIN && frame->length == sizeof(OPTIFI_BIN_LOG_RECORD) && frame->payload) {
+        OPTIFI_BIN_LOG_RECORD rec{};
+        std::memcpy(&rec, frame->payload, sizeof(rec));
+        self->m_oflog.writeEspLog(rec);
+        return;
+    }
+
+    if (frame->type == PACKET_TYPE::WIFI_BIN && frame->length == sizeof(OPTIFI_BIN_WIFI_STATUS) && frame->payload) {
+        OPTIFI_BIN_WIFI_STATUS wifi{};
+        std::memcpy(&wifi, frame->payload, sizeof(wifi));
+        wifi.ssid[sizeof(wifi.ssid) - 1] = '\0';
+        self->m_oflog.writeWifiBin(wifi);
+
+        char statusBuf[OPTIFI_IPC_MSG_BUF_SIZE];
+        if (IPC_CODEC::formatWifiStatus(statusBuf,
+                                        sizeof(statusBuf),
+                                        wifi.connected != 0,
+                                        wifi.ssid,
+                                        wifi.ip,
+                                        wifi.rssi,
+                                        wifi.lastReason,
+                                        wifi.fwRx,
+                                        wifi.fwTx) > 0) {
+            std::lock_guard<std::mutex> lock(self->m_statsMutex);
+            if (std::strcmp(self->m_lastWifiStatus, statusBuf) != 0) {
+                std::snprintf(self->m_lastWifiStatus, sizeof(self->m_lastWifiStatus), "%s", statusBuf);
+                OPTIFI_LOG_INFO(OPTIFI_TAG_HW, "%s", statusBuf);
+            }
+            self->m_ipcServer->broadcastMessage(statusBuf);
+        }
+        return;
+    }
+
+    if (frame->type == PACKET_TYPE::SYS_BIN && frame->length == sizeof(OPTIFI_BIN_SYS_STATS) && frame->payload) {
+        OPTIFI_BIN_SYS_STATS sys{};
+        std::memcpy(&sys, frame->payload, sizeof(sys));
+        self->m_oflog.writeSysBin(sys);
+
+        char sysBuf[OPTIFI_IPC_MSG_BUF_SIZE];
+        if (IPC_CODEC::formatEspSys(sysBuf,
+                                    sizeof(sysBuf),
+                                    sys.intFree,
+                                    sys.intTotal,
+                                    sys.psramFree,
+                                    sys.psramTotal,
+                                    sys.appBytes,
+                                    sys.partBytes,
+                                    sys.flashBytes) > 0) {
+            self->m_ipcServer->broadcastMessage(sysBuf);
+        }
+        return;
+    }
+
+    if (frame->type == PACKET_TYPE::STATUS && frame->length > 0 && frame->payload) {
         char statusBuf[OPTIFI_IPC_MSG_BUF_SIZE];
         const size_t copyLen = (frame->length < sizeof(statusBuf) - 1)
             ? frame->length
@@ -383,10 +597,13 @@ void BRIDGE_ENGINE::onUsbFrameDecoded(const DECODED_FRAME* frame, void* userData
         statusBuf[copyLen] = '\0';
         if (std::strncmp(statusBuf, "WIFI_LIST|", 10) == 0) {
             OPTIFI_LOG_INFO(OPTIFI_TAG_HW, "%s", statusBuf);
-        } else if (std::strncmp(statusBuf, "WIFI_STATUS|", 12) == 0 &&
-                   std::strcmp(self->m_lastWifiStatus, statusBuf) != 0) {
-            std::snprintf(self->m_lastWifiStatus, sizeof(self->m_lastWifiStatus), "%s", statusBuf);
-            OPTIFI_LOG_INFO(OPTIFI_TAG_HW, "%s", statusBuf);
+            self->m_oflog.writeWifiList(statusBuf + 10, static_cast<uint16_t>(copyLen - 10));
+        } else if (std::strncmp(statusBuf, "WIFI_STATUS|", 12) == 0) {
+            std::lock_guard<std::mutex> lock(self->m_statsMutex);
+            if (std::strcmp(self->m_lastWifiStatus, statusBuf) != 0) {
+                std::snprintf(self->m_lastWifiStatus, sizeof(self->m_lastWifiStatus), "%s", statusBuf);
+                OPTIFI_LOG_INFO(OPTIFI_TAG_HW, "%s", statusBuf);
+            }
         }
         self->m_ipcServer->broadcastMessage(statusBuf);
     }

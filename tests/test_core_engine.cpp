@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "adapter/i_adapter.h"
 #include "config/engine_constants.h"
@@ -18,6 +20,7 @@
 #include "ipc/ipc_protocol.h"
 #include "network/packet_processor.h"
 #include "protocol/opti_protocol.h"
+#include "telemetry/oflog_writer.h"
 
 struct CAPTURED_FRAMES {
     int count = 0;
@@ -128,7 +131,10 @@ public:
     }
 
     bool broadcastMessage(const char* msg) override {
-        OPTIFI_UNUSED(msg);
+        if (msg) {
+            lastMsg = msg;
+            messages.push_back(msg);
+        }
         msgCount++;
         return true;
     }
@@ -137,6 +143,8 @@ public:
     bool pendingScan = false;
     int telemetryCount = 0;
     int msgCount = 0;
+    std::string lastMsg;
+    std::vector<std::string> messages;
 };
 
 static void test_opti_protocol() {
@@ -215,6 +223,13 @@ static void test_ipc_codec() {
 
     assert(IPC_CODEC::formatPacketEvent(buf, sizeof(buf), "TX", "DNS", 74, 53000, 53) > 0);
     assert(std::strcmp(buf, "PKT_EVENT|TX|DNS|74|53000|53") == 0);
+
+    const uint8_t ip[4] = {192, 168, 88, 2};
+    assert(IPC_CODEC::formatWifiStatus(buf, sizeof(buf), true, "OptiNet", ip, -61, 0, 120, 95) > 0);
+    assert(std::strcmp(buf, "WIFI_STATUS|1|OptiNet|192.168.88.2|-61|0|120|95") == 0);
+
+    assert(IPC_CODEC::formatEspSys(buf, sizeof(buf), 1000, 2000, 3000, 4000, 500, 600, 700) > 0);
+    assert(std::strcmp(buf, "ESP_SYS|1000|2000|3000|4000|500|600|700") == 0);
 }
 
 static void test_packet_processor() {
@@ -302,11 +317,104 @@ static void test_bridge_engine_step() {
     assert(ipcPtr->telemetryCount == 2);
 }
 
+static size_t buildRawOptiFrame(uint8_t type, const void* payload, uint16_t len, uint8_t* out, size_t cap) {
+    if (cap < OPTIFI_HEADER_SIZE + len) return 0;
+    out[0] = 'O'; out[1] = 'P'; out[2] = 'T'; out[3] = 'I';
+    out[4] = type;
+    OPTIFI_PACK_U16_LE(&out[5], len);
+    if (len > 0 && payload) {
+        std::memcpy(out + OPTIFI_HEADER_SIZE, payload, len);
+    }
+    return OPTIFI_HEADER_SIZE + len;
+}
+
+static void test_binary_esp_telemetry_and_oflog() {
+    const char* tmpPath = "/tmp/optifi_unit_test.oflog";
+    std::remove(tmpPath);
+
+    auto adapter = std::make_unique<FAKE_ADAPTER>();
+    auto hardware = std::make_unique<FAKE_HARDWARE>();
+    auto ipc = std::make_unique<FAKE_IPC_SERVER>();
+
+    FAKE_HARDWARE* hwPtr = hardware.get();
+    FAKE_IPC_SERVER* ipcPtr = ipc.get();
+
+    {
+        BRIDGE_ENGINE engine(std::move(adapter), std::move(hardware), std::move(ipc), "/tmp/test_optifi.sock");
+        engine.setOflogPath(tmpPath);
+        assert(engine.initialize());
+
+        OPTIFI_BIN_WIFI_STATUS wifi{};
+        wifi.connected = 1;
+        wifi.rssi = -59;
+        wifi.ip[0] = 192; wifi.ip[1] = 168; wifi.ip[2] = 1; wifi.ip[3] = 44;
+        wifi.fwRx = 42;
+        wifi.fwTx = 84;
+        std::snprintf(wifi.ssid, sizeof(wifi.ssid), "%s", "LabAP");
+
+        OPTIFI_BIN_SYS_STATS sys{};
+        sys.intFree = 180000; sys.intTotal = 340000;
+        sys.psramFree = 8000000; sys.psramTotal = 8388608;
+        sys.appBytes = 790000; sys.partBytes = 1048576; sys.flashBytes = 8388608;
+
+        OPTIFI_BIN_LOG_RECORD espLog{};
+        espLog.tsMs = 1234;
+        espLog.eventId = OPTIFI_EVT_ESP_USB_MODE;
+        espLog.level = OPTIFI_LOG_LVL_INFO;
+        espLog.tagId = OPTIFI_LOG_TAG_USB;
+        espLog.args[0] = 0;
+
+        size_t pos = 0;
+        pos += buildRawOptiFrame(OPTIFI_PKT_WIFI_BIN, &wifi, sizeof(wifi),
+                                 hwPtr->pendingUsbChunk + pos, sizeof(hwPtr->pendingUsbChunk) - pos);
+        pos += buildRawOptiFrame(OPTIFI_PKT_SYS_BIN, &sys, sizeof(sys),
+                                 hwPtr->pendingUsbChunk + pos, sizeof(hwPtr->pendingUsbChunk) - pos);
+        pos += buildRawOptiFrame(OPTIFI_PKT_LOG_BIN, &espLog, sizeof(espLog),
+                                 hwPtr->pendingUsbChunk + pos, sizeof(hwPtr->pendingUsbChunk) - pos);
+        hwPtr->pendingUsbSize = static_cast<uint32_t>(pos);
+        hwPtr->hasPendingUsbChunk = true;
+
+        engine.stepOnce();
+
+        bool sawWifi = false;
+        bool sawSys = false;
+        for (const auto& m : ipcPtr->messages) {
+            if (m == "WIFI_STATUS|1|LabAP|192.168.1.44|-59|0|42|84") sawWifi = true;
+            if (m == "ESP_SYS|180000|340000|8000000|8388608|790000|1048576|8388608") sawSys = true;
+        }
+        assert(sawWifi);
+        assert(sawSys);
+    }
+
+    FILE* f = std::fopen(tmpPath, "rb");
+    assert(f != nullptr);
+    OFLOG_FILE_HEADER hdr{};
+    assert(std::fread(&hdr, sizeof(hdr), 1, f) == 1);
+    assert(hdr.magic[0] == 'O' && hdr.magic[1] == 'F' && hdr.magic[2] == 'L' && hdr.magic[3] == 'G');
+    assert(hdr.version == 1);
+    assert(hdr.headerSize == sizeof(OFLOG_FILE_HEADER));
+
+    int recCount = 0;
+    OFLOG_RECORD_HEADER recHdr{};
+    while (std::fread(&recHdr, sizeof(recHdr), 1, f) == 1) {
+        assert(recHdr.payloadLen <= 1024);
+        std::vector<uint8_t> skip(recHdr.payloadLen);
+        if (recHdr.payloadLen > 0) {
+            assert(std::fread(skip.data(), recHdr.payloadLen, 1, f) == 1);
+        }
+        recCount++;
+    }
+    assert(recCount >= 4); // ENGINE_START + WIFI_STATUS + SYS_STATS + ESP LOG_EVENT
+    std::fclose(f);
+    std::remove(tmpPath);
+}
+
 int main() {
     test_opti_protocol();
     test_ipc_codec();
     test_packet_processor();
     test_bridge_engine_step();
+    test_binary_esp_telemetry_and_oflog();
     std::printf("[TEST] All core unit tests passed.\n");
     return 0;
 }

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <ctime>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 #include "adapter/i_adapter.h"
@@ -20,6 +21,7 @@
 #include "ipc/i_ipc_server.h"
 #include "network/packet_processor.h"
 #include "protocol/opti_protocol.h"
+#include "telemetry/oflog_writer.h"
 #include "telemetry/profiler.h"
 
 enum class ENGINE_STAGE : int {
@@ -57,6 +59,7 @@ public:
 
     OPTIFI_NON_COPYABLE(BRIDGE_ENGINE);
 
+    void setOflogPath(const char* path);
     bool initialize();
     void run();
     void stop();
@@ -68,12 +71,19 @@ private:
     void startWatchdog();
     void stopWatchdog();
     void watchdogLoop();
+    void startUsbRx();
+    void stopUsbRx();
+    void usbRxLoop();
 
     void publishPeriodicStats(std::time_t now);
     void checkHardwareReconnect(std::time_t now);
     void syncPowerPreset();
     void syncScanRequest();
-    void recordPacketSummary(const char* direction, const PACKET_SUMMARY& summary, uint32_t bytes);
+    void recordPacketMetrics(uint8_t directionByte,
+                             const char* direction,
+                             const PACKET_SUMMARY& summary,
+                             uint32_t bytes,
+                             uint64_t costUs);
     bool pumpAdapterToUsb(bool debugLoop);
     bool pumpUsbToAdapter(bool debugLoop);
     int getPollSleepUs(DRIVER_PRESET preset) const;
@@ -85,18 +95,24 @@ private:
     std::unique_ptr<I_HARDWARE> m_hardware;
     std::unique_ptr<I_IPC_SERVER> m_ipcServer;
     const char* m_ipcPath;
+    char m_oflogPath[512]{};
 
     OPTI_FRAME_CODEC m_frameCodec;
     PACKET_PROCESSOR m_packetProcessor;
     PROFILER m_profiler;
+    OFLOG_WRITER m_oflog;
 
     std::atomic<bool> m_running{false};
+    std::atomic<bool> m_usbRxRunning{false};
     std::atomic<ENGINE_STAGE> m_debugStage{ENGINE_STAGE::STARTUP};
     std::thread m_watchdogThread;
+    std::thread m_usbRxThread;
+    mutable std::mutex m_statsMutex;
 
     uint8_t m_hwReadBuf[OPTIFI_IO_BUFFER_SIZE]{};
     uint8_t m_usbTxBuf[OPTIFI_IO_BUFFER_SIZE]{};
     char m_lastWifiStatus[OPTIFI_IPC_MSG_BUF_SIZE]{};
+    bool m_lastHwConnected = false;
 
     DRIVER_PRESET m_lastPreset = DRIVER_PRESET::BALANCED;
     std::time_t m_lastHwRetry = 0;

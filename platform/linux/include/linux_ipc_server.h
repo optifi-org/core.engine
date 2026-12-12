@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <thread>
 #include "config/optifi_macros.h"
 #include "ipc/i_ipc_server.h"
@@ -37,6 +38,7 @@ private:
     std::atomic<int> m_clientFd{-1};
     std::atomic<bool> m_running{false};
     std::thread m_thread;
+    std::mutex m_writeMutex;
     std::atomic<DRIVER_PRESET> m_preset{DRIVER_PRESET::BALANCED};
     std::atomic<bool> m_pendingScan{false};
 };

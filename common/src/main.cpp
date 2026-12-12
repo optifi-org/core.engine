@@ -5,6 +5,8 @@
  */
 
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 #include "config/engine_constants.h"
 #include "config/optifi_macros.h"
@@ -21,7 +23,24 @@ static void handle_shutdown_signal() {
     }
 }
 
-int main() {
+static const char* resolve_oflog_path(int argc, char** argv) {
+    for (int i = 1; i + 1 < argc; i++) {
+        if (std::strcmp(argv[i], "--oflog") == 0 && argv[i + 1][0] != '\0') {
+            return argv[i + 1];
+        }
+    }
+    const char* envPath = std::getenv(OPTIFI_OFLOG_PATH_ENV);
+    if (envPath && envPath[0] != '\0') {
+        return envPath;
+    }
+#ifdef _WIN32
+    return OPTIFI_WIN_OFLOG_PATH;
+#else
+    return OPTIFI_LINUX_OFLOG_PATH;
+#endif
+}
+
+int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
     OPTIFI_LOG_INFO(OPTIFI_TAG_CORE, "--- OptiFi Unified Core Engine [%s] ---", OPTIFI_BUILD_SERIES);
@@ -41,6 +60,7 @@ int main() {
                          std::move(hardware),
                          std::move(ipcServer),
                          config.ipcPath);
+    engine.setOflogPath(resolve_oflog_path(argc, argv));
 
     G_ENGINE_INSTANCE = &engine;
     PLATFORM_UTILS::setupSignalHandler(&handle_shutdown_signal);

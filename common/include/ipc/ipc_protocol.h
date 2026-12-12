@@ -63,4 +63,24 @@ public:
                                  uint16_t dstPort);
 
     static int formatHwStatus(char* outBuf, size_t outCap, bool usbConnected);
+
+    static int formatWifiStatus(char* outBuf,
+                                size_t outCap,
+                                bool connected,
+                                const char* ssid,
+                                const uint8_t ip[4],
+                                int8_t rssi,
+                                int16_t lastReason,
+                                uint32_t fwRx,
+                                uint32_t fwTx);
+
+    static int formatEspSys(char* outBuf,
+                            size_t outCap,
+                            uint32_t intFree,
+                            uint32_t intTotal,
+                            uint32_t psramFree,
+                            uint32_t psramTotal,
+                            uint32_t appBytes,
+                            uint32_t partBytes,
+                            uint32_t flashBytes);
 };

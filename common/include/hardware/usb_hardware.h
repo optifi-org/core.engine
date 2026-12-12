@@ -8,6 +8,7 @@
 
 #include "hardware/i_hardware.h"
 #include "config/optifi_macros.h"
+#include <atomic>
 #include <libusb-1.0/libusb.h>
 #include <mutex>
 
@@ -30,6 +31,7 @@ private:
     uint8_t m_outEndpoint;
     uint8_t m_inEndpoint;
     libusb_context* m_ctx;
-    libusb_device_handle* m_handle;
+    std::atomic<libusb_device_handle*> m_handle;
+    std::atomic<bool> m_linkHealthy{false};
     std::mutex m_mutex;
 };

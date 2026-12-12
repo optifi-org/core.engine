@@ -13,8 +13,47 @@
 enum class PACKET_TYPE : uint8_t {
     DATA = OPTIFI_PKT_DATA,
     CONTROL = OPTIFI_PKT_CONTROL,
-    STATUS = OPTIFI_PKT_STATUS
+    STATUS = OPTIFI_PKT_STATUS,
+    CREDIT = OPTIFI_PKT_CREDIT,
+    LOG_BIN = OPTIFI_PKT_LOG_BIN,
+    WIFI_BIN = OPTIFI_PKT_WIFI_BIN,
+    SYS_BIN = OPTIFI_PKT_SYS_BIN
 };
+
+#pragma pack(push, 1)
+struct OPTIFI_BIN_LOG_RECORD {
+    uint32_t tsMs;
+    uint16_t eventId;
+    uint8_t level;
+    uint8_t tagId;
+    int32_t args[3];
+};
+
+struct OPTIFI_BIN_WIFI_STATUS {
+    uint8_t connected;
+    int8_t rssi;
+    int16_t lastReason;
+    uint8_t ip[4];
+    uint32_t fwRx;
+    uint32_t fwTx;
+    char ssid[33];
+    uint8_t reserved[3];
+};
+
+struct OPTIFI_BIN_SYS_STATS {
+    uint32_t intFree;
+    uint32_t intTotal;
+    uint32_t psramFree;
+    uint32_t psramTotal;
+    uint32_t appBytes;
+    uint32_t partBytes;
+    uint32_t flashBytes;
+};
+#pragma pack(pop)
+
+static_assert(sizeof(OPTIFI_BIN_LOG_RECORD) == 20, "OPTIFI_BIN_LOG_RECORD must be 20 bytes");
+static_assert(sizeof(OPTIFI_BIN_WIFI_STATUS) == 52, "OPTIFI_BIN_WIFI_STATUS must be 52 bytes");
+static_assert(sizeof(OPTIFI_BIN_SYS_STATS) == 28, "OPTIFI_BIN_SYS_STATS must be 28 bytes");
 
 enum class CONTROL_OPCODE : uint8_t {
     SCAN_WIFI = OPTIFI_CTRL_SCAN,

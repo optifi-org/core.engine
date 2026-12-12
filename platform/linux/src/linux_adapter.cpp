@@ -19,7 +19,7 @@
 static constexpr char TUN_DEVICE_PATH[] = "/dev/net/tun";
 static constexpr char SAVED_ROUTES_BACKUP_PATH[] = "/tmp/optifi_saved_routes.bak";
 static constexpr size_t NET_CMD_BUF_SIZE = 320;
-static constexpr int TAP_POLL_TIMEOUT_MS = 0;
+static constexpr int TAP_POLL_TIMEOUT_MS = 1;
 static constexpr int DEFAULT_ROUTE_METRIC = 100;
 
 LINUX_ADAPTER::LINUX_ADAPTER(const char* name) {

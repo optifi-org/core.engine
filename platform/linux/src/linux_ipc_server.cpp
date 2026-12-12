@@ -74,7 +74,8 @@ bool LINUX_IPC_SERVER::broadcastTelemetry(uint64_t cpuCostUs, size_t packetSizeB
     if (len <= 0) {
         return false;
     }
-    return send(cli, outBuf, static_cast<size_t>(len), MSG_NOSIGNAL) > 0;
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    return send(cli, outBuf, static_cast<size_t>(len), MSG_DONTWAIT | MSG_NOSIGNAL) > 0;
 }
 
 bool LINUX_IPC_SERVER::broadcastMessage(const char* msg) {
@@ -88,7 +89,8 @@ bool LINUX_IPC_SERVER::broadcastMessage(const char* msg) {
     if (len <= 0) {
         return false;
     }
-    return write(cli, outBuf, static_cast<size_t>(len)) > 0;
+    std::lock_guard<std::mutex> lock(m_writeMutex);
+    return send(cli, outBuf, static_cast<size_t>(len), MSG_DONTWAIT | MSG_NOSIGNAL) > 0;
 }
 
 void LINUX_IPC_SERVER::serverLoop() {

@@ -25,6 +25,7 @@ set(COMMON_LIB_SOURCES
     common/src/ipc/ipc_protocol.cpp
     common/src/network/packet_processor.cpp
     common/src/protocol/opti_protocol.cpp
+    common/src/telemetry/oflog_writer.cpp
     common/src/telemetry/profiler.cpp
 )
 

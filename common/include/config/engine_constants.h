@@ -17,13 +17,17 @@ constexpr uint8_t OPTIFI_MAGIC_B3 = 'I';
 
 constexpr size_t OPTIFI_HEADER_SIZE = 7;
 constexpr size_t OPTIFI_MAX_PAYLOAD_SIZE = 2048;
-constexpr size_t OPTIFI_IO_BUFFER_SIZE = 4096;
+constexpr size_t OPTIFI_IO_BUFFER_SIZE = 8192;
 constexpr size_t OPTIFI_MIN_ETH_FRAME_SIZE = 14;
 constexpr size_t OPTIFI_MAC_ADDR_LEN = 6;
 
 constexpr uint8_t OPTIFI_PKT_DATA = 0x00;
 constexpr uint8_t OPTIFI_PKT_CONTROL = 0x01;
 constexpr uint8_t OPTIFI_PKT_STATUS = 0x02;
+constexpr uint8_t OPTIFI_PKT_CREDIT = 0x03;
+constexpr uint8_t OPTIFI_PKT_LOG_BIN = 0x04;
+constexpr uint8_t OPTIFI_PKT_WIFI_BIN = 0x05;
+constexpr uint8_t OPTIFI_PKT_SYS_BIN = 0x06;
 constexpr uint8_t OPTIFI_CTRL_SCAN = 0x10;
 constexpr uint8_t OPTIFI_CTRL_SET_MODE = 0x12;
 
@@ -56,7 +60,7 @@ constexpr uint8_t OPTIFI_USB_EP_OUT = 0x01;
 constexpr uint8_t OPTIFI_USB_EP_IN = 0x81;
 constexpr uint8_t OPTIFI_USB_INTERFACE_IDX = 0;
 constexpr unsigned int OPTIFI_USB_SEND_TIMEOUT_MS = 10;
-constexpr unsigned int OPTIFI_USB_READ_TIMEOUT_MS = 1;
+constexpr unsigned int OPTIFI_USB_READ_TIMEOUT_MS = 15;
 
 // --- Engine Loop & Timing Constants ---
 constexpr uint32_t OPTIFI_SESSION_BUFFER_SIZE = 0x100000;
@@ -92,8 +96,11 @@ constexpr uint16_t OPTIFI_ETH_TYPE_IPV6 = 0x86DD;
 // --- Platform-Specific Config Strings ---
 constexpr char OPTIFI_LINUX_IPC_PATH[] = "/tmp/optifi.sock";
 constexpr char OPTIFI_LINUX_ADAPTER_NAME[] = "optifi0";
+constexpr char OPTIFI_LINUX_OFLOG_PATH[] = "/tmp/optifi_session.oflog";
 constexpr char OPTIFI_WIN_IPC_PATH[] = "\\\\.\\pipe\\OptiFiCommandPipe";
 constexpr char OPTIFI_WIN_ADAPTER_NAME[] = "OptiFi";
+constexpr char OPTIFI_WIN_OFLOG_PATH[] = "optifi_session.oflog";
+constexpr char OPTIFI_OFLOG_PATH_ENV[] = "OPTIFI_OFLOG_PATH";
 constexpr wchar_t OPTIFI_WIN_TUNNEL_TYPE[] = L"OptiFi";
 constexpr char OPTIFI_WINTUN_DLL_NAME[] = "wintun.dll";
 
@@ -116,6 +123,29 @@ constexpr char OPTIFI_IPC_PREFIX_BRIDGE_STATS[] = "BRIDGE_STATS";
 constexpr char OPTIFI_IPC_PREFIX_PKT_STATS[] = "PKT_STATS";
 constexpr char OPTIFI_IPC_PREFIX_PKT_EVENT[] = "PKT_EVENT";
 constexpr char OPTIFI_IPC_PREFIX_HW_STATUS[] = "HW_STATUS";
+constexpr char OPTIFI_IPC_PREFIX_WIFI_STATUS[] = "WIFI_STATUS";
+constexpr char OPTIFI_IPC_PREFIX_ESP_SYS[] = "ESP_SYS";
+
+// --- Binary Log Event IDs (Host events >= 100, ESP events 1..99) ---
+constexpr uint8_t OPTIFI_LOG_LVL_ERR = 0;
+constexpr uint8_t OPTIFI_LOG_LVL_WARN = 1;
+constexpr uint8_t OPTIFI_LOG_LVL_INFO = 2;
+
+constexpr uint8_t OPTIFI_LOG_TAG_CORE = 0;
+constexpr uint8_t OPTIFI_LOG_TAG_USB = 1;
+constexpr uint8_t OPTIFI_LOG_TAG_WIFI = 2;
+constexpr uint8_t OPTIFI_LOG_TAG_BRIDGE = 3;
+constexpr uint8_t OPTIFI_LOG_TAG_NET = 4;
+
+constexpr uint16_t OPTIFI_EVT_ESP_USB_MODE = 3;
+constexpr uint16_t OPTIFI_EVT_ESP_WIFI_DISC = 6;
+constexpr uint16_t OPTIFI_EVT_HOST_ENGINE_START = 100;
+constexpr uint16_t OPTIFI_EVT_HOST_ENGINE_STOP = 101;
+constexpr uint16_t OPTIFI_EVT_HOST_USB_CONNECTED = 102;
+constexpr uint16_t OPTIFI_EVT_HOST_USB_DISCONNECTED = 103;
+constexpr uint16_t OPTIFI_EVT_HOST_SET_PRESET = 104;
+constexpr uint16_t OPTIFI_EVT_HOST_SCAN_WIFI = 105;
+constexpr uint16_t OPTIFI_EVT_HOST_PKT_DROP = 106;
 
 // --- Log Tags ---
 constexpr char OPTIFI_TAG_CORE[] = "CORE";

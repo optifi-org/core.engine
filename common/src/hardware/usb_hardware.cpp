@@ -23,8 +23,15 @@ USB_HARDWARE::~USB_HARDWARE() {
 
 bool USB_HARDWARE::initialize() {
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_handle) {
+    if (m_handle.load() && m_linkHealthy.load()) {
         return true;
+    }
+    if (m_handle.load()) {
+        libusb_device_handle* oldHandle = m_handle.exchange(nullptr);
+        if (oldHandle) {
+            libusb_release_interface(oldHandle, OPTIFI_USB_INTERFACE_IDX);
+            libusb_close(oldHandle);
+        }
     }
 
     if (!m_ctx) {
@@ -34,8 +41,8 @@ bool USB_HARDWARE::initialize() {
         }
     }
 
-    m_handle = libusb_open_device_with_vid_pid(m_ctx, m_vid, m_pid);
-    if (!m_handle) {
+    libusb_device_handle* opened = libusb_open_device_with_vid_pid(m_ctx, m_vid, m_pid);
+    if (!opened) {
         OPTIFI_LOG_ERR(OPTIFI_TAG_USB,
                        "CRITICAL: Device %04x:%04x NOT FOUND on USB bus. (Check if ESP32 is in Download Mode)",
                        m_vid,
@@ -43,20 +50,21 @@ bool USB_HARDWARE::initialize() {
         return false;
     }
 
-    PLATFORM_UTILS::configureUsbDevice(m_handle);
+    PLATFORM_UTILS::configureUsbDevice(opened);
 
     OPTIFI_LOG_INFO(OPTIFI_TAG_USB, "Claiming interface %u (Vendor Data)...", OPTIFI_USB_INTERFACE_IDX);
-    const int res = libusb_claim_interface(m_handle, OPTIFI_USB_INTERFACE_IDX);
+    const int res = libusb_claim_interface(opened, OPTIFI_USB_INTERFACE_IDX);
     if (res < 0) {
         OPTIFI_LOG_ERR(OPTIFI_TAG_USB,
                        "CRITICAL: Failed to claim interface %u: %s",
                        OPTIFI_USB_INTERFACE_IDX,
                        libusb_error_name(res));
-        libusb_close(m_handle);
-        m_handle = nullptr;
+        libusb_close(opened);
         return false;
     }
 
+    m_handle.store(opened);
+    m_linkHealthy.store(true);
     OPTIFI_LOG_INFO(OPTIFI_TAG_USB,
                     "SUCCESS: Connected to Hardware. OUT=0x%02x IN=0x%02x",
                     m_outEndpoint,
@@ -65,13 +73,13 @@ bool USB_HARDWARE::initialize() {
 }
 
 void USB_HARDWARE::sendPacket(const uint8_t* data, uint32_t size) {
-    if (!m_handle || !data) {
+    libusb_device_handle* handle = m_handle.load();
+    if (!handle || !m_linkHealthy.load() || !data || size == 0) {
         return;
     }
 
     int transferred = 0;
-    // Reduce timeout to 10ms to avoid stalling the engine loop
-    const int res = libusb_bulk_transfer(m_handle,
+    const int res = libusb_bulk_transfer(handle,
                                          m_outEndpoint,
                                          const_cast<uint8_t*>(data),
                                          static_cast<int>(size),
@@ -84,7 +92,7 @@ void USB_HARDWARE::sendPacket(const uint8_t* data, uint32_t size) {
                            libusb_error_name(res),
                            size);
             if (res == LIBUSB_ERROR_NO_DEVICE || res == LIBUSB_ERROR_IO) {
-                disconnect();
+                m_linkHealthy.store(false);
             }
         }
     } else if (transferred != static_cast<int>(size)) {
@@ -96,13 +104,13 @@ void USB_HARDWARE::sendPacket(const uint8_t* data, uint32_t size) {
 }
 
 int USB_HARDWARE::readPacket(uint8_t* buffer, uint32_t maxSize) {
-    if (!m_handle || !buffer) {
+    libusb_device_handle* handle = m_handle.load();
+    if (!handle || !m_linkHealthy.load() || !buffer) {
         return -1;
     }
 
     int transferred = 0;
-    // Relaxed 5ms timeout for better compatibility
-    const int res = libusb_bulk_transfer(m_handle,
+    const int res = libusb_bulk_transfer(handle,
                                          m_inEndpoint,
                                          buffer,
                                          static_cast<int>(maxSize),
@@ -115,27 +123,27 @@ int USB_HARDWARE::readPacket(uint8_t* buffer, uint32_t maxSize) {
         return transferred > 0 ? transferred : 0;
     }
 
-    // Only log serious errors, ignore timeouts
     OPTIFI_LOG_ERR(OPTIFI_TAG_USB, "READ ERROR: %s", libusb_error_name(res));
     if (res == LIBUSB_ERROR_NO_DEVICE || res == LIBUSB_ERROR_IO) {
-        disconnect();
+        m_linkHealthy.store(false);
     }
     return -1;
 }
 
 bool USB_HARDWARE::isConnected() const {
-    return m_handle != nullptr;
+    return m_handle.load() != nullptr && m_linkHealthy.load();
 }
 
 void USB_HARDWARE::disconnect() {
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_handle) {
+    m_linkHealthy.store(false);
+    libusb_device_handle* handle = m_handle.exchange(nullptr);
+    if (handle) {
         OPTIFI_LOG_INFO(OPTIFI_TAG_USB,
                         "Releasing interface %u and closing device...",
                         OPTIFI_USB_INTERFACE_IDX);
-        libusb_release_interface(m_handle, OPTIFI_USB_INTERFACE_IDX);
-        libusb_close(m_handle);
-        m_handle = nullptr;
+        libusb_release_interface(handle, OPTIFI_USB_INTERFACE_IDX);
+        libusb_close(handle);
     }
     if (m_ctx) {
         libusb_exit(m_ctx);

@@ -148,3 +148,59 @@ int IPC_CODEC::formatHwStatus(char* outBuf, size_t outCap, bool usbConnected) {
                          OPTIFI_IPC_PREFIX_HW_STATUS,
                          usbConnected ? 1 : 0);
 }
+
+int IPC_CODEC::formatWifiStatus(char* outBuf,
+                                size_t outCap,
+                                bool connected,
+                                const char* ssid,
+                                const uint8_t ip[4],
+                                int8_t rssi,
+                                int16_t lastReason,
+                                uint32_t fwRx,
+                                uint32_t fwTx) {
+    if (!outBuf || outCap == 0) {
+        return -1;
+    }
+    char ipBuf[16];
+    if (connected && ip) {
+        std::snprintf(ipBuf, sizeof(ipBuf), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+    } else {
+        std::snprintf(ipBuf, sizeof(ipBuf), "0.0.0.0");
+    }
+    return std::snprintf(outBuf,
+                         outCap,
+                         "%s|%d|%s|%s|%d|%d|%lu|%lu",
+                         OPTIFI_IPC_PREFIX_WIFI_STATUS,
+                         connected ? 1 : 0,
+                         ssid ? ssid : "",
+                         ipBuf,
+                         static_cast<int>(rssi),
+                         static_cast<int>(lastReason),
+                         static_cast<unsigned long>(fwRx),
+                         static_cast<unsigned long>(fwTx));
+}
+
+int IPC_CODEC::formatEspSys(char* outBuf,
+                            size_t outCap,
+                            uint32_t intFree,
+                            uint32_t intTotal,
+                            uint32_t psramFree,
+                            uint32_t psramTotal,
+                            uint32_t appBytes,
+                            uint32_t partBytes,
+                            uint32_t flashBytes) {
+    if (!outBuf || outCap == 0) {
+        return -1;
+    }
+    return std::snprintf(outBuf,
+                         outCap,
+                         "%s|%u|%u|%u|%u|%u|%u|%u",
+                         OPTIFI_IPC_PREFIX_ESP_SYS,
+                         static_cast<unsigned int>(intFree),
+                         static_cast<unsigned int>(intTotal),
+                         static_cast<unsigned int>(psramFree),
+                         static_cast<unsigned int>(psramTotal),
+                         static_cast<unsigned int>(appBytes),
+                         static_cast<unsigned int>(partBytes),
+                         static_cast<unsigned int>(flashBytes));
+}
