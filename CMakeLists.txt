@@ -180,6 +180,6 @@ if(MINGW)
         -Wl,--no-whole-archive,-Bdynamic
     )
     target_link_options(optifi-core-engine PRIVATE ${OPTIFI_MINGW_STATIC_FLAGS})
-    target_link_options(optifi-flash PRIVATE -static ${OPTIFI_MINGW_STATIC_FLAGS})
+    target_link_options(optifi-flash PRIVATE ${OPTIFI_MINGW_STATIC_FLAGS})
     target_link_options(optifi_tests PRIVATE ${OPTIFI_MINGW_STATIC_FLAGS})
 endif()
