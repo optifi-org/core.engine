@@ -22,6 +22,7 @@ public:
 
     bool initialize() override;
     bool startSession(uint32_t bufferSize) override;
+    void maintainSession() override;
     void shutdown() override;
     uint8_t* readPacket(uint32_t* outPacketSize) override;
     void releasePacket(const uint8_t* packet) override;
@@ -33,13 +34,16 @@ private:
 
     void backupDefaultRoutes();
     void configureInterface();
+    void ensureDailyDriverDns(bool forceConfigure);
     void cleanupNetworkState();
+    static bool fileContains(const char* path, const char* needle);
     static void runNetCommand(const char* cmd);
     static void formatPrivilegedCmd(char* outBuf, size_t outCap, const char* rawCmd);
 
     char m_name[IFNAMSIZ]{};
     int m_fd = -1;
     bool m_networkConfigured = false;
+    bool m_usingSystemdResolved = false;
     char m_savedDefaultRoutes[MAX_SAVED_ROUTES][ROUTE_LINE_LEN]{};
     size_t m_savedRouteCount = 0;
     std::unique_ptr<uint8_t[]> m_buffer;

@@ -14,6 +14,7 @@
 #include <linux/if_tun.h>
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static constexpr char TUN_DEVICE_PATH[] = "/dev/net/tun";
@@ -236,9 +237,43 @@ void LINUX_ADAPTER::configureInterface() {
     execPriv(rawCmd);
 
     // 7. Daily-driver DNS: use systemd-resolved per-link DNS when active, else back up /etc/resolv.conf
-    const bool hasSystemdResolved =
+    m_usingSystemdResolved =
         (std::system("command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-resolved") == 0);
-    if (hasSystemdResolved) {
+    m_networkConfigured = true;
+    ensureDailyDriverDns(true);
+}
+
+bool LINUX_ADAPTER::fileContains(const char* path, const char* needle) {
+    if (!path || !needle || needle[0] == '\0') {
+        return false;
+    }
+    FILE* f = std::fopen(path, "r");
+    if (!f) {
+        return false;
+    }
+    char buf[512]{};
+    const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    std::fclose(f);
+    buf[n] = '\0';
+    return std::strstr(buf, needle) != nullptr;
+}
+
+void LINUX_ADAPTER::ensureDailyDriverDns(bool forceConfigure) {
+    if (!m_networkConfigured) {
+        return;
+    }
+
+    char rawCmd[NET_CMD_BUF_SIZE];
+    char privCmd[NET_CMD_BUF_SIZE + 16];
+    auto execPriv = [&](const char* cmd) {
+        formatPrivilegedCmd(privCmd, sizeof(privCmd), cmd);
+        runNetCommand(privCmd);
+    };
+
+    if (m_usingSystemdResolved) {
+        if (!forceConfigure) {
+            return;
+        }
         std::snprintf(rawCmd,
                       sizeof(rawCmd),
                       "resolvectl dns %s %s %s >/dev/null 2>&1 || true",
@@ -248,23 +283,70 @@ void LINUX_ADAPTER::configureInterface() {
         execPriv(rawCmd);
         std::snprintf(rawCmd, sizeof(rawCmd), "resolvectl domain %s ~. >/dev/null 2>&1 || true", m_name);
         execPriv(rawCmd);
-    } else {
-        std::snprintf(
-            rawCmd,
-            sizeof(rawCmd),
-            "sh -c '[ ! -L /etc/resolv.conf ] && "
-            "{ [ -e %s ] || cp -a /etc/resolv.conf %s 2>/dev/null || : > %s; } && "
-            "printf \"# OptiFi daily-driver DNS\\nnameserver %s\\nnameserver %s\\n\" > /etc/resolv.conf' "
-            "2>/dev/null || true",
-            SAVED_RESOLV_BACKUP_PATH,
-            SAVED_RESOLV_BACKUP_PATH,
-            SAVED_RESOLV_BACKUP_PATH,
-            OPTIFI_DNS_PRIMARY,
-            OPTIFI_DNS_SECONDARY);
-        execPriv(rawCmd);
+        return;
     }
 
-    m_networkConfigured = true;
+    struct stat st{};
+    if (lstat("/etc/resolv.conf", &st) == 0 && S_ISLNK(st.st_mode)) {
+        return;
+    }
+    if (!forceConfigure && fileContains("/etc/resolv.conf", OPTIFI_DNS_PRIMARY)) {
+        return;
+    }
+
+    if (geteuid() == 0) {
+        struct stat bakSt{};
+        if (lstat(SAVED_RESOLV_BACKUP_PATH, &bakSt) != 0) {
+            FILE* src = std::fopen("/etc/resolv.conf", "rb");
+            FILE* dst = std::fopen(SAVED_RESOLV_BACKUP_PATH, "wb");
+            if (dst) {
+                if (src) {
+                    char copyBuf[512];
+                    size_t readLen = 0;
+                    while ((readLen = std::fread(copyBuf, 1, sizeof(copyBuf), src)) > 0) {
+                        std::fwrite(copyBuf, 1, readLen, dst);
+                    }
+                }
+                std::fclose(dst);
+            }
+            if (src) {
+                std::fclose(src);
+            }
+        }
+        FILE* out = std::fopen("/etc/resolv.conf", "w");
+        if (out) {
+            std::fprintf(out,
+                         "# OptiFi daily-driver DNS\nnameserver %s\nnameserver %s\n",
+                         OPTIFI_DNS_PRIMARY,
+                         OPTIFI_DNS_SECONDARY);
+            std::fclose(out);
+            if (!forceConfigure) {
+                OPTIFI_LOG_INFO(OPTIFI_TAG_ADAPTER,
+                                "Restored OptiFi daily-driver DNS (%s, %s) after host network change.",
+                                OPTIFI_DNS_PRIMARY,
+                                OPTIFI_DNS_SECONDARY);
+            }
+        }
+        return;
+    }
+
+    std::snprintf(
+        rawCmd,
+        sizeof(rawCmd),
+        "sh -c '[ ! -L /etc/resolv.conf ] && "
+        "{ [ -e %s ] || cp -a /etc/resolv.conf %s 2>/dev/null || : > %s; } && "
+        "printf \"# OptiFi daily-driver DNS\\nnameserver %s\\nnameserver %s\\n\" > /etc/resolv.conf' "
+        "2>/dev/null || true",
+        SAVED_RESOLV_BACKUP_PATH,
+        SAVED_RESOLV_BACKUP_PATH,
+        SAVED_RESOLV_BACKUP_PATH,
+        OPTIFI_DNS_PRIMARY,
+        OPTIFI_DNS_SECONDARY);
+    execPriv(rawCmd);
+}
+
+void LINUX_ADAPTER::maintainSession() {
+    ensureDailyDriverDns(false);
 }
 
 void LINUX_ADAPTER::cleanupNetworkState() {

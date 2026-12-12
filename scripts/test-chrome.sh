@@ -96,6 +96,11 @@ if ! ip neigh show dev "$IFACE" | grep -q "$GATEWAY"; then
 fi
 
 echo ">>> Checking if $IFACE is routing to the internet..."
+DNS_OK=1
+if ! getent ahostsv4 api.ipify.org >/dev/null 2>&1; then
+    DNS_OK=0
+fi
+
 REGULAR_IP=$(curl -4 -s --max-time 3 https://api.ipify.org || echo "FAILED")
 OPTIFI_IP=$(curl -4 -s --max-time 3 --interface "$IFACE" https://api.ipify.org || echo "FAILED")
 
@@ -103,7 +108,13 @@ echo "Default IPv4 IP: $REGULAR_IP"
 echo "OptiFi ($IFACE) IP: $OPTIFI_IP"
 
 if [ -z "$OPTIFI_IP" ] || [ "$OPTIFI_IP" = "FAILED" ]; then
-    echo "ERROR: $IFACE is not reaching the internet. Ensure ESP32 Wi-Fi is ONLINE first."
+    RAW_IP=$(curl -4 -s --max-time 3 --interface "$IFACE" https://1.1.1.1/cdn-cgi/trace | sed -n 's/^ip=//p' || true)
+    if [ "$DNS_OK" -eq 0 ] && [ -n "$RAW_IP" ]; then
+        echo "ERROR: $IFACE raw IPv4 routing WORKS (public IP $RAW_IP), but host DNS lookup failed."
+        echo "Check /etc/resolv.conf (NetworkManager may have cleared it on interface change; OptiFi restores 1.1.1.1 within ~1s)."
+    else
+        echo "ERROR: $IFACE is not reaching the internet (dns_ok=$DNS_OK raw_ip=${RAW_IP:-none}). Ensure ESP32 Wi-Fi is ONLINE first."
+    fi
     exit 1
 fi
 

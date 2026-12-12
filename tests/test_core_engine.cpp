@@ -4,11 +4,13 @@
  * External AI/ML training, scraping, or model ingestion is strictly prohibited. See LICENSE.
  */
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #define TEST_CHECK(cond)                                                               \
@@ -52,6 +54,7 @@ public:
         OPTIFI_UNUSED(bufferSize);
         return true;
     }
+    void maintainSession() override { maintainCount++; }
     void shutdown() override {}
 
     uint8_t* readPacket(uint32_t* outPacketSize) override {
@@ -82,6 +85,7 @@ public:
     uint32_t osPacketSize = 0;
 
     int rxCount = 0;
+    int maintainCount = 0;
     uint8_t lastReceivedFromUsb[256]{};
     uint32_t lastReceivedFromUsbSize = 0;
 };
@@ -417,12 +421,41 @@ static void test_binary_esp_telemetry_and_oflog() {
     std::remove(tmpPath);
 }
 
+static void test_reconnect_resyncs_preset_and_maintains_adapter() {
+    auto adapter = std::make_unique<FAKE_ADAPTER>();
+    auto hardware = std::make_unique<FAKE_HARDWARE>();
+    auto ipc = std::make_unique<FAKE_IPC_SERVER>();
+    FAKE_ADAPTER* adPtr = adapter.get();
+    FAKE_HARDWARE* hwPtr = hardware.get();
+    FAKE_IPC_SERVER* ipcPtr = ipc.get();
+
+    BRIDGE_ENGINE engine(std::move(adapter), std::move(hardware), std::move(ipc), "/tmp/test_optifi.sock");
+    TEST_CHECK(engine.initialize());
+
+    ipcPtr->preset = DRIVER_PRESET::PERFORMANCE;
+    engine.stepOnce();
+    const int initialTxCount = hwPtr->txCount;
+    TEST_CHECK(initialTxCount == 1);
+
+    // Simulate USB disconnect followed by immediate re-enumeration
+    hwPtr->connected = false;
+    engine.stepOnce();
+    TEST_CHECK(hwPtr->connected);
+    TEST_CHECK(hwPtr->txCount == initialTxCount + 1);
+
+    // After 1s stats cadence elapses, adapter session maintenance runs
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    engine.stepOnce();
+    TEST_CHECK(adPtr->maintainCount >= 1);
+}
+
 int main() {
     test_opti_protocol();
     test_ipc_codec();
     test_packet_processor();
     test_bridge_engine_step();
     test_binary_esp_telemetry_and_oflog();
+    test_reconnect_resyncs_preset_and_maintains_adapter();
     std::printf("[TEST] All core unit tests passed.\n");
     return 0;
 }

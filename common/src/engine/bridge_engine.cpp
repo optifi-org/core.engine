@@ -257,6 +257,9 @@ void BRIDGE_ENGINE::publishPeriodicStats(std::time_t now) {
         m_ipcServer->broadcastMessage(statsMsg);
     }
     m_lastLogTime = now;
+    if (m_adapter) {
+        m_adapter->maintainSession();
+    }
 }
 
 void BRIDGE_ENGINE::checkHardwareReconnect(std::time_t now) {
@@ -273,6 +276,7 @@ void BRIDGE_ENGINE::checkHardwareReconnect(std::time_t now) {
         if (m_hardware->initialize()) {
             OPTIFI_LOG_INFO(OPTIFI_TAG_USB, "Hardware successfully RECONNECTED.");
             m_lastHwConnected = true;
+            m_forcePresetSync = true;
             m_frameCodec.reset();
             m_oflog.writeHostLog(
                 OPTIFI_LOG_LVL_INFO, OPTIFI_LOG_TAG_USB, OPTIFI_EVT_HOST_USB_CONNECTED, 2, 0, 0);
@@ -286,7 +290,7 @@ void BRIDGE_ENGINE::checkHardwareReconnect(std::time_t now) {
 
 void BRIDGE_ENGINE::syncPowerPreset() {
     const DRIVER_PRESET currentPreset = m_ipcServer->getCurrentPreset();
-    if (currentPreset == m_lastPreset) {
+    if (currentPreset == m_lastPreset && !m_forcePresetSync) {
         return;
     }
 
@@ -317,6 +321,7 @@ void BRIDGE_ENGINE::syncPowerPreset() {
                              0);
     }
     m_lastPreset = currentPreset;
+    m_forcePresetSync = false;
 }
 
 void BRIDGE_ENGINE::syncScanRequest() {
