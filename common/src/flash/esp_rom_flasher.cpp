@@ -291,7 +291,6 @@ public:
             return false;
         }
         m_dtrState = false;
-        m_rtsState = false;
         return true;
 #else
         speed_t spd = B115200;
